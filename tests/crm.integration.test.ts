@@ -587,4 +587,59 @@ d("CRM rules on a real database", () => {
     expect(sv.sameParams({ status: "new", sort: "next" }, danaParams, true)).toBe(false);
     expect(sv.viewHref(danaView)).toBe(`/leads?sv=${danaView.id}&status=new&owner=${dana.id}&sort=next`);
   });
+
+  it("bulk changes: every chosen client changes, with a line in its history, and one undo brings them all back", async () => {
+    const bulk = await import("@/lib/crm/bulk");
+    type Me = import("@/lib/session").CurrentUser;
+    const role = await prisma.role.findFirstOrThrow();
+    const me = { id: by.id, name: by.name, firstName: "סוכנת", phone: null, email: "t@users.meitar.invalid", roleId: role.id, roleName: "", roleKey: null, permissions: ["leads.view_all", "leads.edit", "leads.assign", "leads.bulk"] } as Me;
+    const proj = await prisma.project.create({ data: { name: "פרויקט לכמה", fullName: "פרויקט לכמה", place: "" } });
+    const ids: string[] = [];
+    for (const i of [1, 2, 3]) ids.push((await newLead(`+97250000094${i}`)).leadId);
+    // one client added by hand has no inquiry to keep a campaign on
+    await prisma.inquiry.deleteMany({ where: { leadId: ids[2] } });
+    const future = await prisma.meeting.create({ data: { leadId: ids[0], startAt: new Date(Date.now() + 5 * 86400_000), place: "", status: "set", setById: by.id } });
+    const run = (op: import("@/lib/crm/bulk").BulkOp) => undo.withUndo(by.id, "bulk", (tx, rec) => bulk.applyBulk(tx, rec, ids, op, by));
+    const leads = () => prisma.lead.findMany({ where: { id: { in: ids } }, orderBy: { phone: "asc" } });
+
+    // not relevant, with a reason: the coming meeting is cancelled
+    const lost = await run({ kind: "status", status: "lost", reason: "לא מעוניין" });
+    expect((await leads()).map((l) => [l.status, l.lostReason])).toEqual(ids.map(() => ["lost", "לא מעוניין"]));
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: future.id } })).status).toBe("cancel");
+    expect(await prisma.activity.count({ where: { leadId: { in: ids }, text: { contains: "ל״לא רלוונטי״. סיבה: לא מעוניין" } } })).toBe(3);
+    // one undo brings every client back, the meeting too
+    expect((await undo.undo(by.id, lost.undoId!)).ok).toBe(true);
+    expect((await leads()).map((l) => l.status)).toEqual(["new", "new", "new"]);
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: future.id } })).status).toBe("set");
+
+    await run({ kind: "project", projectId: proj.id });
+    expect((await leads()).every((l) => l.projectId === proj.id)).toBe(true);
+    expect(await prisma.activity.count({ where: { leadId: { in: ids }, text: "הפרויקט שונה ל״פרויקט לכמה״" } })).toBe(3);
+    await run({ kind: "source", source: "גוגל" });
+    await run({ kind: "consent", consent: true });
+    const at = new Date(2027, 0, 5, 9, 30);
+    await run({ kind: "next", at });
+    await run({ kind: "note", text: "הערה לכולם" });
+    for (const l of await leads()) expect([l.source, l.consent, l.nextAt?.getTime()]).toEqual(["גוגל", true, at.getTime()]);
+    expect(await prisma.activity.count({ where: { leadId: { in: ids }, kind: "note", text: "הערה לכולם" } })).toBe(3);
+    // the campaign: on every inquiry, and a client without one gets one
+    const camp = await run({ kind: "campaign", campaign: "חורף 2027" });
+    expect(await prisma.inquiry.count({ where: { leadId: { in: ids }, campaign: "חורף 2027" } })).toBe(3);
+    expect(await prisma.lead.count({ where: { id: { in: ids }, inquiries: { some: { campaign: "חורף 2027" } } } })).toBe(3);
+    expect((await undo.undo(by.id, camp.undoId!)).ok).toBe(true);
+    expect(await prisma.inquiry.count({ where: { leadId: { in: ids }, campaign: "חורף 2027" } })).toBe(0);
+    expect(await prisma.inquiry.count({ where: { leadId: ids[2] } })).toBe(0);
+    // the same change again changes nothing and adds no history
+    const before = await prisma.activity.count({ where: { leadId: { in: ids } } });
+    await run({ kind: "source", source: "גוגל" });
+    expect(await prisma.activity.count({ where: { leadId: { in: ids } } })).toBe(before);
+
+    // which clients a change reaches: the chosen ones, or the whole filter, never beyond what the person may see
+    expect((await bulk.bulkLeadIds(me, { ids: [...ids, "no-such-client"] }))?.sort()).toEqual([...ids].sort());
+    expect((await bulk.bulkLeadIds(me, { filter: { view: "all", project: proj.id } }))?.sort()).toEqual([...ids].sort());
+    const other = await prisma.user.create({ data: { id: "u-bulk-other", name: "סוכן אחר", email: "o@users.meitar.invalid", roleId: role.id } });
+    const agent = { ...me, id: other.id, permissions: ["leads.edit"] } as Me;
+    expect(await bulk.bulkLeadIds(agent, { ids })).toEqual([]);
+    expect(await bulk.bulkLeadIds(agent, { filter: { view: "all", project: proj.id } })).toEqual([]);
+  });
 });

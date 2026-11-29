@@ -155,7 +155,7 @@ try {
   const VIEWS = { all: ["true", []], unassigned: [`"ownerId" IS NULL`, []], ...BUILT_IN, mine: [`"ownerId" = $1`, [adminId]] };
   const viewLink = (p, key) => p.locator(`.vpanel a.vitem[href="/leads?view=${key}"]`).first();
   await a.goto(`${BASE}/leads`);
-  ok("clients: the views panel is on the side", await a.locator(".vpanel").isVisible());
+  ok("clients: the views panel is on the side", await a.waitForSelector(".vpanel", { state: "visible", timeout: 8000 }).then(() => true).catch(() => false));
   for (const [key, [where, params]] of Object.entries(VIEWS)) {
     const tab = viewLink(a, key);
     if (!(await tab.count())) {
@@ -688,6 +688,138 @@ try {
   const proj = (await rows(`SELECT id, name FROM "Project" WHERE active ORDER BY "sortOrder" LIMIT 1`))[0];
   await a.goto(`${BASE}/projects?project=${proj.id}`);
   ok("projects: one project opens", (await a.content()).includes(proj.name) && param(a, "project") === proj.id);
+
+  // =============================================================== changes to many clients at once
+  const SRC = "בדיקת פעולות";
+  await db.query(`DELETE FROM "Lead" WHERE id LIKE 'fx-bulk-%'`);
+  for (const i of [1, 2, 3])
+    await db.query(
+      `INSERT INTO "Lead" (id, name, phone, source, status, "createdAt", "updatedAt", "lastActivityAt") VALUES ($1, $2, $3, $4, 'new', now(), now(), now())`,
+      [`fx-bulk-${i}`, `לקוח לפעולות ${i}`, `+97250999100${i}`, SRC],
+    );
+  const B = (where, params = []) => count(`"Lead" WHERE id LIKE 'fx-bulk-%' AND ${where}`, params);
+  const bulkPage = `${BASE}/leads?view=all&source=${encodeURIComponent(SRC)}`;
+  /** Chooses the three clients and one change from the "פעולה" menu. */
+  async function bulkOpen(title) {
+    await a.goto(bulkPage);
+    await settle(a);
+    await a.check('th.c-cb input[type=checkbox]');
+    await a.locator(".bulk select").selectOption({ label: title });
+    await a.waitForSelector("aside.drawer");
+  }
+  async function bulkSubmit() {
+    await a.locator('aside.drawer button[type=submit]').click();
+    await a.waitForSelector("aside.drawer", { state: "detached", timeout: 30000 }).catch(() => {});
+    await settle(a);
+  }
+  await a.goto(bulkPage);
+  await settle(a);
+  await a.check('th.c-cb input[type=checkbox]');
+  ok("bulk: the bar counts the chosen clients", ((await a.locator(".bulk b").textContent()) ?? "").includes("3 לקוחות נבחרו"));
+  const kinds = (await options(a.locator(".bulk select"))).map((o) => o.label);
+  ok("bulk: every change is offered, the archive too for an administrator", ["שינוי סטטוס", "שינוי מנהל לקוח", "שינוי פרויקט", "שינוי מקור הגעה", "מתי לחזור", "הוספת הערה", "שינוי קמפיין", "אישור דיוור", "שליחת וואטסאפ", "העברה לארכיון"].every((k) => kinds.includes(k)), kinds.join(","));
+  ok("bulk: no choice of the whole filter when it is all on screen", !(await a.locator(".bulk .linkish").count()));
+
+  // status, with a reason; then one undo
+  await bulkOpen("שינוי סטטוס");
+  ok("bulk: the sheet says how many", ((await a.locator("#drawerTitle").textContent()) ?? "").includes("3 לקוחות"));
+  await a.locator('aside.drawer label.check:has-text("לא רלוונטי") input').check();
+  await a.locator('aside.drawer button[type=submit]').click();
+  ok("bulk: not relevant asks for a reason", (await a.locator("aside.drawer .form-error").count()) === 1);
+  const reasonOpt = (await options(a.locator("aside.drawer select")))[1];
+  await a.locator("aside.drawer select").selectOption(reasonOpt.value);
+  await bulkSubmit();
+  same("bulk: all three are not relevant, with the reason", await B(`status = 'lost' AND "lostReason" = $1`, [reasonOpt.value]), 3);
+  same("bulk: each one has it in its history", await count(`"Activity" WHERE "leadId" LIKE 'fx-bulk-%' AND text LIKE '%ל״לא רלוונטי״%'`), 3);
+  await a.click('.toast button:has-text("ביטול הפעולה")');
+  await settle(a);
+  await a.waitForTimeout(500);
+  same("bulk: one undo brings all three back", await B(`status = 'new'`), 3);
+
+  // client manager
+  await bulkOpen("שינוי מנהל לקוח");
+  await a.locator("aside.drawer select").selectOption(agentId);
+  await bulkSubmit();
+  same("bulk: a new client manager for all three", await B(`"ownerId" = $1`, [agentId]), 3);
+  // project
+  const someProj = (await rows(`SELECT id FROM "Project" WHERE active ORDER BY "sortOrder" DESC LIMIT 1`))[0].id;
+  await bulkOpen("שינוי פרויקט");
+  await a.locator("aside.drawer select").selectOption(someProj);
+  await bulkSubmit();
+  same("bulk: a project for all three", await B(`"projectId" = $1`, [someProj]), 3);
+  // a note
+  await bulkOpen("הוספת הערה");
+  await a.fill("aside.drawer textarea", "הערה מבדיקת פעולות");
+  await bulkSubmit();
+  same("bulk: the note is on each one", await count(`"Activity" WHERE "leadId" LIKE 'fx-bulk-%' AND kind = 'note' AND text = 'הערה מבדיקת פעולות'`), 3);
+  // campaign (the clients have no inquiry yet)
+  await bulkOpen("שינוי קמפיין");
+  await a.fill("aside.drawer input[list]", "קמפיין בדיקה");
+  await bulkSubmit();
+  same("bulk: the campaign is on each one", await B(`EXISTS (SELECT 1 FROM "Inquiry" i WHERE i."leadId" = "Lead".id AND i.campaign = 'קמפיין בדיקה')`), 3);
+  // consent
+  await bulkOpen("אישור דיוור");
+  await a.locator('aside.drawer label.check:has-text("כן") input').check();
+  await bulkSubmit();
+  same("bulk: consent for all three", await B(`consent`), 3);
+  // when to call back
+  const cb = addDays(sod(new Date()), 2);
+  await bulkOpen("מתי לחזור");
+  await a.fill('aside.drawer input[type=date]', iso(cb));
+  await a.fill('aside.drawer input[type=time]', "11:15");
+  await bulkSubmit();
+  same("bulk: when to call back, for all three", await B(`"nextAt" = $1`, [ts(new Date(cb.getFullYear(), cb.getMonth(), cb.getDate(), 11, 15))]), 3);
+  // source last: the page is filtered by it
+  await bulkOpen("שינוי מקור הגעה");
+  const otherSrc = (await options(a.locator("aside.drawer select"))).find((o) => o.value && o.value !== SRC).value;
+  await a.locator("aside.drawer select").selectOption(otherSrc);
+  await bulkSubmit();
+  same("bulk: a source for all three", await B(`source = $1`, [otherSrc]), 3);
+  await db.query(`UPDATE "Lead" SET source = $1 WHERE id LIKE 'fx-bulk-%'`, [SRC]);
+
+  // WhatsApp, one client at a time from the person's own WhatsApp
+  await bulkOpen("שליחת וואטסאפ");
+  await a.locator("aside.drawer .opt").first().click();
+  const waLinks = a.locator("aside.drawer .wa-list a");
+  same("bulk: a WhatsApp button for each client", await waLinks.count(), 3);
+  ok("bulk: each WhatsApp goes to that client", (await waLinks.first().getAttribute("href"))?.startsWith("https://wa.me/97250999100"));
+  const [popup] = await Promise.all([a.waitForEvent("popup", { timeout: 10000 }).catch(() => null), waLinks.first().click()]);
+  await popup?.close();
+  await a.waitForTimeout(800);
+  ok("bulk: a sent one is marked", (await a.locator("aside.drawer .wa-list li.done").count()) === 1);
+  same("bulk: the message is in the client's history", await count(`"Activity" WHERE "leadId" LIKE 'fx-bulk-%' AND kind = 'wa'`), 1);
+  await a.click("aside.drawer .ib[aria-label='סגירה']");
+
+  // every client in the filter, beyond the page
+  await a.goto(`${BASE}/leads?view=all`);
+  await settle(a);
+  const everyone = await total(a);
+  await a.check('th.c-cb input[type=checkbox]');
+  ok("bulk: the whole filter can be chosen", (await a.locator(".bulk .linkish").textContent())?.includes(`${everyone.toLocaleString("he-IL")}`));
+  await a.click(".bulk .linkish");
+  ok("bulk: the bar says the whole filter is chosen", ((await a.locator(".bulk b").textContent()) ?? "").includes(`כל ${everyone.toLocaleString("he-IL")}`));
+  ok("bulk: no WhatsApp for the whole filter", !(await options(a.locator(".bulk select"))).some((o) => o.label === "שליחת וואטסאפ"));
+  await a.locator(".bulk select").selectOption({ label: "הוספת הערה" });
+  await a.fill("aside.drawer textarea", "הערה לכל הסינון");
+  await bulkSubmit();
+  same("bulk: the note reached every client in the filter", await count(`"Activity" WHERE kind = 'note' AND text = 'הערה לכל הסינון'`), await L());
+  await a.click('.toast button:has-text("ביטול הפעולה")');
+  await a.waitForTimeout(1500);
+  same("bulk: and one undo takes it off all of them", await count(`"Activity" WHERE kind = 'note' AND text = 'הערה לכל הסינון'`), 0);
+
+  // the archive, for an administrator
+  await a.goto(bulkPage);
+  await settle(a);
+  await a.check('td.c-cb input[type=checkbox] >> nth=0');
+  await a.locator(".bulk select").selectOption({ label: "העברה לארכיון" });
+  await a.waitForSelector("aside.drawer");
+  await bulkSubmit();
+  same("bulk: one client moved to the archive", await B("true"), 2);
+  same("bulk: it is in the archive", await count(`"ArchiveRecord" r JOIN "ArchiveBatch" b ON b.id = r."batchId" WHERE b.what = 'selected' AND r.kind = 'lead' AND r."originalId" LIKE 'fx-bulk-%'`), 1);
+
+  // the agent's list has no choosing at all
+  await g.goto(`${BASE}/leads`);
+  ok("bulk: agents do not choose clients", !(await g.locator('th.c-cb input[type=checkbox]').count()));
 } catch (e) {
   results.push(`CRASH ${e.message.split("\n")[0]}`);
 } finally {

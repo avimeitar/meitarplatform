@@ -3,20 +3,18 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { bulkAssignAction } from "@/app/actions/leads";
 import { Icon } from "@/components/Icon";
 import { useNewLead } from "@/components/Shell";
 import { Due, Owner, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, type SheetLead } from "@/components/crm/Sheets";
-import { useRunner } from "@/components/ui/useRunner";
+import { BulkBar, type BulkLists } from "./BulkBar";
 
 export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; email: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null };
 
-export function LeadsTable({ rows, canBulk, people, query, canCreate }: { rows: LeadRow[]; canBulk: boolean; people: { id: string; name: string }[]; query: string; canCreate: boolean }) {
+export function LeadsTable({ rows, canBulk, bulk, total, filter, query, canCreate }: { rows: LeadRow[]; canBulk: boolean; bulk: BulkLists; total: number; filter: Record<string, string>; query: string; canCreate: boolean }) {
   const router = useRouter();
   const sheets = useLeadSheets();
   const newLead = useNewLead();
-  const runner = useRunner();
   const [sel, setSel] = useState<Set<string>>(new Set());
 
   const toggle = (id: string) => {
@@ -27,61 +25,9 @@ export function LeadsTable({ rows, canBulk, people, query, canCreate }: { rows: 
   };
   const lead = (r: LeadRow): SheetLead => ({ id: r.id, name: r.name, phoneRaw: r.phoneRaw, projectName: r.projectName });
 
-  // choosing a person only prepares the change; it happens after "כן, לשייך"
-  const [target, setTarget] = useState("");
-  const [asking, setAsking] = useState(false);
-  const [moving, setMoving] = useState(false);
-  async function bulkAssign() {
-    if (!target || moving) return;
-    setMoving(true);
-    const r = await runner(bulkAssignAction([...sel], target));
-    setMoving(false);
-    setAsking(false);
-    if (r.ok) {
-      setSel(new Set());
-      setTarget("");
-    }
-  }
-  const targetName = people.find((p) => p.id === target)?.name ?? "";
-
   return (
     <>
-      {canBulk && sel.size > 0 && (
-        <div className="bulk">
-          <b>{sel.size === 1 ? "לקוח אחד נבחר" : `${sel.size} לקוחות נבחרו`}</b>
-          {asking ? (
-            <>
-              <span className="bulk-q">{sel.size === 1 ? `לשייך את הלקוח ל${targetName}?` : `לשייך ${sel.size} לקוחות ל${targetName}?`}</span>
-              <button type="button" className="btn sm primary" disabled={moving} onClick={bulkAssign}>
-                {moving ? "משייכים…" : "כן, לשייך"}
-              </button>
-              <button type="button" className="btn sm" disabled={moving} onClick={() => setAsking(false)}>
-                לא
-              </button>
-            </>
-          ) : (
-            <>
-              <label>
-                <span className="sr">לשייך ל</span>
-                <select value={target} onChange={(e) => setTarget(e.target.value)}>
-                  <option value="">לשייך ל…</option>
-                  {people.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button type="button" className="btn sm primary" disabled={!target} onClick={() => setAsking(true)}>
-                שיוך
-              </button>
-              <button type="button" className="btn sm" onClick={() => setSel(new Set())}>
-                ניקוי הבחירה
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      {canBulk && sel.size > 0 && <BulkBar rows={rows} sel={sel} clear={() => setSel(new Set())} total={total} filter={filter} lists={bulk} />}
       <div className="table-wrap">
         <table className={"leads" + (canBulk ? "" : " nocb")}>
           <thead>

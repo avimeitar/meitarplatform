@@ -277,30 +277,6 @@ export async function assignLeadAction(leadId: string, ownerId: string | null): 
   });
 }
 
-export async function bulkAssignAction(leadIds: string[], ownerId: string): Promise<ActionResult> {
-  return run(async () => {
-    const u = await requireActionUser("leads.assign");
-    if (!can(u, "leads.bulk")) throw new ActionError("אין לך הרשאה לפעולות על כמה לקוחות");
-    const asked = [...new Set((leadIds ?? []).map(String))].slice(0, 500);
-    const t = await prisma.user.findFirst({ where: { id: String(ownerId), active: true, deletedAt: null } });
-    if (!t) throw new ActionError("המשתמש שנבחר לא פעיל");
-    // only leads this person may see
-    const ids = (await prisma.lead.findMany({ where: { AND: [{ id: { in: asked } }, leadScope(u)] }, select: { id: true } })).map((l) => l.id);
-    if (!ids.length) throw new ActionError("לא נבחרו לקוחות");
-    const { undoId } = await withUndo(
-      u.id,
-      "שיוך כמה לקוחות",
-      async (tx, rec) => {
-        for (const id of ids) await crm.assignLead(tx, rec, id, t.id, by(u));
-      },
-      { timeout: 120_000 },
-    );
-    await audit({ actorId: u.id, actorName: u.name, action: "lead.bulk_assign", targetName: t.name, meta: { count: ids.length }, ip: await requestIp() });
-    refresh();
-    return { message: ids.length === 1 ? `הלקוח שויך ל${t.name}` : `${ids.length} לקוחות שויכו ל${t.name}`, undoId };
-  });
-}
-
 const updateSchema = z.object({
   name: z.string().trim().min(2, "השם קצר מדי").max(120).optional(),
   email: z.string().trim().max(200).optional(),

@@ -494,7 +494,18 @@ export default async function LeadsPage({
           <LeadsTable
             rows={data}
             canBulk={manager && can(u, "leads.bulk")}
-            people={people}
+            bulk={{
+              people,
+              projects: projects.filter((p) => p.active),
+              sources,
+              reasons: lists.reasons.map((r) => r.label),
+              campaigns: campaignNames,
+              canEdit: can(u, "leads.edit"),
+              canAssign: can(u, "leads.assign"),
+              canArchive: can(u, "archive.manage"),
+            }}
+            total={total}
+            filter={{ ...current, ...(q ? { q } : {}) }}
             query={q}
             canCreate={can(u, "leads.create")}
           />

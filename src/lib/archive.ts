@@ -94,7 +94,7 @@ function taskRecord(batchId: string, t: TaskRow, n: Names, client?: Client): Pri
 type Tx = Prisma.TransactionClient;
 
 /** What a move takes: which clients, whether meetings and tasks of no client go too, and which projects stay (null: projects don't move). */
-type Scope = { what: "all" | "facebook"; leads: (tx: Tx) => Promise<string[]>; loose: boolean; keepProjectIds: string[] | null };
+type Scope = { what: "all" | "facebook" | "selected"; leads: (tx: Tx) => Promise<string[]>; loose: boolean; keepProjectIds: string[] | null };
 
 /**
  * Moves every client, meeting and task, and every project except the ones kept, to a new archive batch.
@@ -133,6 +133,11 @@ export async function facebookPreview(): Promise<ArchiveCounts & { worked: numbe
 /** Moves the clients who came from Facebook, with their whole story. New Facebook leads keep coming in; these never come back. */
 export function archiveFacebook(by: { id: string; name: string }) {
   return moveToArchive(by, { what: "facebook", leads: facebookLeadIds, loose: false, keepProjectIds: null });
+}
+
+/** Clients chosen on the clients list, with their whole story. */
+export function archiveSelected(by: { id: string; name: string }, leadIds: string[]) {
+  return moveToArchive(by, { what: "selected", leads: async () => leadIds, loose: false, keepProjectIds: null });
 }
 
 async function moveToArchive(by: { id: string; name: string }, scope: Scope): Promise<{ batchId: string; counts: ArchiveCounts; kept: string[] }> {
