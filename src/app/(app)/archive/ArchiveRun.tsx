@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { archivePreviewAction, archiveRunAction } from "@/app/actions/archive";
+import { archiveFacebookAction, archivePreviewAction, archiveRunAction, facebookPreviewAction } from "@/app/actions/archive";
 import { Icon } from "@/components/Icon";
 import { useDrawer } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
@@ -13,10 +13,76 @@ type ProjectOption = { id: string; name: string; active: boolean; suggested: boo
 export function ArchiveRun({ projects }: { projects: ProjectOption[] }) {
   const drawer = useDrawer();
   return (
-    <button type="button" className="btn primary" onClick={() => drawer.open({ title: "העברה לארכיון", content: <RunForm projects={projects} /> })}>
-      <Icon name="archive" />
-      העברה לארכיון
-    </button>
+    <>
+      <button type="button" className="btn" onClick={() => drawer.open({ title: "הלקוחות מפייסבוק לארכיון", content: <FacebookForm /> })}>
+        <Icon name="archive" />
+        הלקוחות מפייסבוק
+      </button>
+      <button type="button" className="btn primary" onClick={() => drawer.open({ title: "העברה לארכיון", content: <RunForm projects={projects} /> })}>
+        <Icon name="archive" />
+        העברה לארכיון
+      </button>
+    </>
+  );
+}
+
+/** Only the clients who first came in through the Facebook / Instagram connection. */
+function FacebookForm() {
+  const drawer = useDrawer();
+  const runner = useRunner();
+  const [counts, setCounts] = useState<(ArchiveCounts & { worked: number }) | null>(null);
+  const [words, setWords] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    facebookPreviewAction().then((r) => live && r.ok && r.data && setCounts(r.data));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const ready = words.trim() === CONFIRM_WORDS && !!counts && counts.leads > 0 && !busy;
+  return (
+    <div className="sheet-body ar-run">
+      <p>כל הלקוחות שנכנסו דרך החיבור לפייסבוק ולאינסטגרם עוברים לארכיון, עם כל מה שקרה איתם: שיחות, הערות, פגישות ומשימות. לידים חדשים מפייסבוק ימשיכו להיכנס כרגיל, והלקוחות האלה לא ייכנסו שוב.</p>
+      <div className="ar-sum" role="status">
+        <span className="ik-lbl">יעברו לארכיון</span>
+        {counts ? (
+          <p>
+            <b>{counts.leads}</b> לקוחות · <b>{counts.meetings}</b> פגישות · <b>{counts.tasks}</b> משימות
+          </p>
+        ) : (
+          <p className="muted">סופרים…</p>
+        )}
+        {counts && counts.worked > 0 && <small className="muted">מתוכם {counts.worked} שהצוות כבר עבד איתם (שיחה, הערה או פגישה)</small>}
+      </div>
+      {counts?.leads === 0 ? (
+        <p className="muted">אין כרגע לקוחות שהגיעו מפייסבוק.</p>
+      ) : (
+        <>
+          <label className="fld">
+            <span>כדי לאשר, כתבו: {CONFIRM_WORDS}</span>
+            <input value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" />
+          </label>
+          <button
+            type="button"
+            className="bigbtn danger"
+            disabled={!ready}
+            onClick={async () => {
+              setBusy(true);
+              const r = await runner(archiveFacebookAction(words));
+              setBusy(false);
+              if (r.ok) drawer.close();
+            }}
+          >
+            <Icon name="archive" />
+            {busy ? "מעבירים לארכיון…" : "להעביר לארכיון"}
+          </button>
+        </>
+      )}
+      <button type="button" className="bigbtn light" onClick={drawer.close}>
+        ביטול
+      </button>
+    </div>
   );
 }
 

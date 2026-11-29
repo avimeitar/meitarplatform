@@ -461,6 +461,8 @@ model PushSubscription {
 model ArchiveBatch {
   id        String          @id @default(cuid())
   createdAt DateTime        @default(now())
+  /// what moved: "all" (everything, a clean start) or "facebook" (the clients who came from Facebook)
+  what      String          @default("all")
   byId      String?
   byName    String
   /// the names of the projects that stayed in the system
@@ -561,4 +563,11 @@ model SourceCode {
   /// the intake key it last came with
   lastKey   String?
   createdAt DateTime  @default(now())
+}
+
+/// Every Facebook or Instagram lead the system ever took, by its Facebook id: a lead is never taken twice,
+/// even after its client moved to the archive.
+model MetaLead {
+  id      String   @id
+  takenAt DateTime @default(now())
 }

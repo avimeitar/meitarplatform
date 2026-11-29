@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { run, type ActionResult } from "@/lib/action";
-import { archiveAll, archivePreview, CONFIRM_WORDS, type ArchiveCounts } from "@/lib/archive";
+import { archiveAll, archiveFacebook, archivePreview, CONFIRM_WORDS, facebookPreview, type ArchiveCounts } from "@/lib/archive";
 import { audit } from "@/lib/audit";
 import { ActionError, requestIp, requireActionUser } from "@/lib/session";
 
@@ -27,5 +27,26 @@ export async function archiveRunAction(keepProjectIds: string[], confirm: string
     revalidatePath("/", "layout");
     const c = r.counts;
     return { message: `הועברו לארכיון ${c.leads} לקוחות, ${c.meetings} פגישות, ${c.tasks} משימות ו-${c.projects} פרויקטים`, data: c };
+  });
+}
+
+/** How many clients came from Facebook, and how many of them the team already worked with. */
+export async function facebookPreviewAction(): Promise<ActionResult<ArchiveCounts & { worked: number }>> {
+  return run(async () => {
+    await requireActionUser("archive.manage");
+    return { data: await facebookPreview() };
+  });
+}
+
+/** Moves the clients who came from Facebook to the archive. New Facebook leads keep coming in; these never come back. */
+export async function archiveFacebookAction(confirm: string): Promise<ActionResult<ArchiveCounts>> {
+  return run(async () => {
+    const u = await requireActionUser("archive.manage");
+    if (String(confirm ?? "").trim() !== CONFIRM_WORDS) throw new ActionError(`כדי לאשר צריך לכתוב ״${CONFIRM_WORDS}״`, "confirm");
+    const r = await archiveFacebook({ id: u.id, name: u.name });
+    await audit({ actorId: u.id, actorName: u.name, action: "archive.run", targetType: "archive", targetId: r.batchId, meta: { ...r.counts, kept: "הלקוחות מפייסבוק בלבד" }, ip: await requestIp() });
+    revalidatePath("/", "layout");
+    const c = r.counts;
+    return { message: `הועברו לארכיון ${c.leads} לקוחות שהגיעו מפייסבוק, עם ${c.meetings} פגישות ו-${c.tasks} משימות`, data: c };
   });
 }

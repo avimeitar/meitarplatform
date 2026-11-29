@@ -16,7 +16,7 @@ d("CRM rules on a real database", () => {
     ({ prisma } = await import("@/lib/db"));
     crm = await import("@/lib/crm/service");
     undo = await import("@/lib/undo");
-    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "PushSubscription", "ArchiveRecord", "ArchiveBatch", "MetaForm", "MetaPage", "MetaInvite", "SourceCode", "session", "account", "user", "Role" CASCADE');
+    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "PushSubscription", "ArchiveRecord", "ArchiveBatch", "MetaForm", "MetaPage", "MetaInvite", "MetaLead", "SourceCode", "session", "account", "user", "Role" CASCADE');
     const role = await prisma.role.create({ data: { key: "agent", name: "סוכן", permissions: ["leads.view_all", "leads.create", "leads.edit"] } });
     const u = await prisma.user.create({ data: { id: "u-test", name: "סוכנת בדיקה", email: "t@users.meitar.invalid", roleId: role.id, autoAssign: true } });
     by = { id: u.id, name: u.name };
@@ -441,6 +441,21 @@ d("CRM rules on a real database", () => {
       expect(noa.projectId).toBe(project.id);
       expect((await prisma.metaForm.findUniqueOrThrow({ where: { id: "555" } })).leads).toBe(2);
       expect(calls.some((c) => c.endsWith("/555/leads"))).toBe(true);
+
+      // the clients who came from our own Facebook page move to the archive; the supplier's client stays
+      const archive = await import("@/lib/archive");
+      const preview = await archive.facebookPreview();
+      expect(preview.leads).toBe(2);
+      const moved = await archive.archiveFacebook(by);
+      expect(moved.counts.leads).toBe(2);
+      expect(await prisma.lead.count({ where: { phone: { in: ["+972500000951", "+972500000953"] } } })).toBe(0);
+      expect(await prisma.lead.count({ where: { phone: "+972500000952" } })).toBe(1);
+      expect((await prisma.archiveBatch.findUniqueOrThrow({ where: { id: moved.batchId } })).what).toBe("facebook");
+      // they never come back: not from the webhook, not from pulling 90 days
+      expect((await deliver("111", "9001")).status).toBe(200);
+      const again = await leads.pullPage(meta.metaConfig()!, page, new Date(Date.now() - 90 * 86_400_000));
+      expect(again.created).toBe(0);
+      expect(await prisma.lead.count({ where: { phone: { in: ["+972500000951", "+972500000953"] } } })).toBe(0);
     } finally {
       vi.unstubAllGlobals();
     }

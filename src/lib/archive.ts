@@ -91,11 +91,51 @@ function taskRecord(batchId: string, t: TaskRow, n: Names, client?: Client): Pri
   };
 }
 
+type Tx = Prisma.TransactionClient;
+
+/** What a move takes: which clients, whether meetings and tasks of no client go too, and which projects stay (null: projects don't move). */
+type Scope = { what: "all" | "facebook"; leads: (tx: Tx) => Promise<string[]>; loose: boolean; keepProjectIds: string[] | null };
+
 /**
  * Moves every client, meeting and task, and every project except the ones kept, to a new archive batch.
  * The kept projects stay, empty. Users, work hours, settings and intake keys stay as they are.
  */
-export async function archiveAll(by: { id: string; name: string }, keepProjectIds: string[]): Promise<{ batchId: string; counts: ArchiveCounts; kept: string[] }> {
+export function archiveAll(by: { id: string; name: string }, keepProjectIds: string[]) {
+  return moveToArchive(by, { what: "all", leads: async (tx) => (await tx.lead.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } })).map((l) => l.id), loose: true, keepProjectIds });
+}
+
+/**
+ * The clients who first came in through the Facebook / Instagram connection of Meitar's own pages, whatever happened
+ * with them since. A lead supplier's page is left out: its leads are the supplier's.
+ */
+async function facebookLeadIds(db: Tx | typeof prisma): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT l.id FROM "Lead" l
+    JOIN LATERAL (SELECT i."externalId", i.payload FROM "Inquiry" i WHERE i."leadId" = l.id ORDER BY i."createdAt" ASC, i.id ASC LIMIT 1) first ON true
+    WHERE first."externalId" LIKE 'meta:%' AND (first.payload -> 'meta' ->> 'supplier') IS NULL
+    ORDER BY l."createdAt" ASC`;
+  return rows.map((r) => r.id);
+}
+
+/** What moving the Facebook clients would take, and how many of them the team already worked with. */
+export async function facebookPreview(): Promise<ArchiveCounts & { worked: number }> {
+  const ids = await facebookLeadIds(prisma);
+  const [meetings, tasks, worked] = ids.length
+    ? await Promise.all([
+        prisma.meeting.count({ where: { leadId: { in: ids } } }),
+        prisma.task.count({ where: { leadId: { in: ids } } }),
+        prisma.lead.count({ where: { id: { in: ids }, OR: [{ meetings: { some: {} } }, { activities: { some: { kind: { in: ["call", "miss", "note", "wa", "meeting"] } } } }] } }),
+      ])
+    : [0, 0, 0];
+  return { leads: ids.length, meetings, tasks, projects: 0, worked };
+}
+
+/** Moves the clients who came from Facebook, with their whole story. New Facebook leads keep coming in; these never come back. */
+export function archiveFacebook(by: { id: string; name: string }) {
+  return moveToArchive(by, { what: "facebook", leads: facebookLeadIds, loose: false, keepProjectIds: null });
+}
+
+async function moveToArchive(by: { id: string; name: string }, scope: Scope): Promise<{ batchId: string; counts: ArchiveCounts; kept: string[] }> {
   return prisma.$transaction(
     async (tx) => {
       // one query at a time: a transaction runs on a single connection
@@ -104,18 +144,18 @@ export async function archiveAll(by: { id: string; name: string }, keepProjectId
       const userName = new Map(users.map((u) => [u.id, u.name]));
       const projectName = new Map(projects.map((p) => [p.id, p.name]));
       const n: Names = { user: (id) => (id ? (userName.get(id) ?? null) : null), project: (id) => (id ? (projectName.get(id) ?? null) : null) };
-      const keep = new Set(keepProjectIds.filter((id) => projectName.has(id)));
-      const kept = projects.filter((p) => keep.has(p.id)).map((p) => p.name);
+      const keep = new Set((scope.keepProjectIds ?? projects.map((p) => p.id)).filter((id) => projectName.has(id)));
+      const kept = scope.keepProjectIds ? projects.filter((p) => keep.has(p.id)).map((p) => p.name) : [];
       const leaving = projects.filter((p) => !keep.has(p.id));
 
-      const leadIds = (await tx.lead.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } })).map((l) => l.id);
-      const loose = await tx.meeting.findMany({ where: { leadId: null }, orderBy: { startAt: "asc" } });
-      const looseTasks = await tx.task.findMany({ where: { leadId: null }, orderBy: { dueAt: "asc" } });
+      const leadIds = await scope.leads(tx);
+      const loose = scope.loose ? await tx.meeting.findMany({ where: { leadId: null }, orderBy: { startAt: "asc" } }) : [];
+      const looseTasks = scope.loose ? await tx.task.findMany({ where: { leadId: null }, orderBy: { dueAt: "asc" } }) : [];
       const meetingIds = loose.map((m) => m.id);
       const taskIds = looseTasks.map((t) => t.id);
       const counts: ArchiveCounts = { leads: leadIds.length, meetings: 0, tasks: 0, projects: leaving.length };
 
-      const batch = await tx.archiveBatch.create({ data: { byId: by.id, byName: by.name, kept, counts: {} } });
+      const batch = await tx.archiveBatch.create({ data: { byId: by.id, byName: by.name, what: scope.what, kept, counts: {} } });
       let written = 0;
       // in steps of 500: thousands of imported meetings in one insert would pass PostgreSQL's limit on values per statement
       const write = async (rows: Prisma.ArchiveRecordCreateManyInput[]) => {

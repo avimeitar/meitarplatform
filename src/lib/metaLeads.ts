@@ -38,7 +38,8 @@ async function projectFor(chosen: (string | null | undefined)[], answered: strin
 
 /** Takes one lead into the system. `hint` is the lead when it was already read (pulling a form's leads). */
 export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: string, hint?: MetaLead): Promise<Taken> {
-  if (await prisma.inquiry.count({ where: { externalId: externalId(leadgenId) } })) return "seen";
+  // taken before, even if its client moved to the archive since
+  if ((await prisma.metaLead.count({ where: { id: leadgenId } })) || (await prisma.inquiry.count({ where: { externalId: externalId(leadgenId) } }))) return "seen";
   const token = openToken(page.token);
   const lead = hint ?? (await fetchLead(cfg, leadgenId, token));
   const form = lead.form_id ? await ensureForm(cfg, page, lead.form_id, token) : null;
@@ -87,6 +88,7 @@ export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: st
     if (isUnique(e)) return "seen";
     throw e;
   }
+  await prisma.metaLead.upsert({ where: { id: leadgenId }, create: { id: leadgenId }, update: {} });
   const now = new Date();
   if (form) await prisma.metaForm.update({ where: { id: form.id }, data: { leads: { increment: 1 }, lastLeadAt: now } });
   await prisma.metaPage.update({ where: { id: page.id }, data: { lastLeadAt: now, lastError: null } });

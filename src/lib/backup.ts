@@ -31,6 +31,7 @@ export const BACKUP_TABLES = [
   "metaForm",
   "metaInvite",
   "sourceCode",
+  "metaLead",
   "auditLog",
   "archiveBatch",
   "archiveRecord",

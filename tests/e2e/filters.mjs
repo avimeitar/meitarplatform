@@ -107,10 +107,12 @@ const settle = async (p) => {
 };
 const param = (p, name) => new URL(p.url()).searchParams.get(name) ?? "";
 /** The select inside a label whose hidden text names it ("פרויקט", "מקור הגעה"...). */
-const sel = (p, label) => p.locator(`label.sel:has(> span.sr:text-is("${label}")) select`).first();
+const sel = (p, label) => p.locator(`label:has(> span:text-is("${label}")) select`).first();
 const options = (s) => s.evaluate((el) => [...el.options].map((o) => ({ value: o.value, label: o.textContent.trim() })));
 /** Pick an option the way a person does, and wait for the screen to follow. */
 async function choose(p, s, value, name) {
+  // the clients list keeps its filters in a box that opens with "סינון"
+  if (!(await s.isVisible()) && (await p.locator("details.fbox:not([open]) > summary").count())) await p.click("details.fbox > summary");
   await s.selectOption(value);
   await p.waitForURL((u) => (u.searchParams.get(name) ?? "") === value, { timeout: 15000 }).catch(() => {});
   await settle(p);
@@ -161,7 +163,8 @@ try {
   const withLeads = await rows(`SELECT DISTINCT p.id, p.name FROM "Lead" l JOIN "Project" p ON p.id = l."projectId"`);
   const missingProj = withLeads.filter((x) => !projOpts.some((o) => o.value === x.id)).map((x) => x.name);
   ok("clients: every project that has clients can be chosen, closed ones too", !missingProj.length, missingProj.join(", "));
-  for (const o of projOpts.filter((o) => o.value)) {
+  // "בלי פרויקט" has its own check below
+  for (const o of projOpts.filter((o) => o.value && o.value !== "none")) {
     await choose(a, sel(a, "פרויקט"), o.value, "project");
     const want = await L(`"projectId" = $1`, [o.value]);
     same(`clients: project "${o.label}"`, await total(a), want);
@@ -271,15 +274,51 @@ try {
   }
   await g.click('.views a[href*="view=mine"]');
   await settle(g);
-  await g.click('.toolbar a.filter:has-text("סינון")');
-  await g.waitForURL((u) => u.searchParams.get("filters") === "1").catch(() => {});
-  await settle(g);
+  ok("agent clients: no filter by client manager", (await g.locator('label:has(> span:text-is("מנהל לקוח")) select').count()) === 0);
   await choose(g, sel(g, "סטטוס"), "process", "status");
   same(`agent clients: "mine" with a status`, await total(g), await L(`"ownerId" = $1 AND status = 'process'`, [agentId]));
-  ok("agent clients: the filters stay open after a choice", (await sel(g, "סטטוס").count()) === 1);
+  ok("agent clients: the filters stay open after a choice", await sel(g, "סטטוס").isVisible());
   const agentProj = (await options(sel(g, "פרויקט"))).filter((o) => o.value)[0];
   await choose(g, sel(g, "פרויקט"), agentProj.value, "project");
   same(`agent clients: "mine" with a status and a project`, await total(g), await L(`"ownerId" = $1 AND status = 'process' AND "projectId" = $2`, [agentId, agentProj.value]));
+
+  // an agent's filter shows only the clients they manage, also on "כל הלקוחות"
+  await g.goto(`${BASE}/leads?view=all&status=new`);
+  same(`agent clients: a filter on "all" shows their own`, await total(g), await L(`"ownerId" = $1 AND status = 'new'`, [agentId]));
+
+  // =============================================================== clients: the other filters, as a manager
+  const today0 = sod(new Date());
+  const OTHER = [
+    ["when=d7", `"createdAt" >= $1`, [ts(addDays(today0, -6))]],
+    ["when=today", `"createdAt" >= $1 AND "createdAt" < $2`, [ts(today0), ts(addDays(today0, 1))]],
+    ["next=late", `status IN ('new','process','noans','meet','resched','held','follow') AND "nextAt" < $1`, [ts(today0)]],
+    ["next=none", `status IN ('new','process','noans','meet','resched','held','follow') AND "nextAt" IS NULL`, []],
+    ["tries=3", `attempts >= 3`, []],
+    ["meeting=upcoming", `EXISTS (SELECT 1 FROM "Meeting" m WHERE m."leadId" = "Lead".id AND m.status = 'set' AND m."startAt" >= $1)`, [ts(new Date())]],
+    ["meeting=none", `NOT EXISTS (SELECT 1 FROM "Meeting" m WHERE m."leadId" = "Lead".id)`, []],
+    ["consent=yes", `consent`, []],
+    ["email=yes", `email IS NOT NULL`, []],
+    ["project=none", `"projectId" IS NULL`, []],
+  ];
+  for (const [q, where, params] of OTHER) {
+    await a.goto(`${BASE}/leads?view=all&${q}`);
+    same(`clients: ${q}`, await total(a), await L(where, params));
+  }
+  const reason = (await rows(`SELECT "lostReason" AS r FROM "Lead" WHERE status = 'lost' AND "lostReason" IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1`))[0]?.r;
+  if (reason) {
+    await a.goto(`${BASE}/leads?view=all`);
+    await choose(a, sel(a, "סיבה ל״לא רלוונטי״"), reason, "reason");
+    same(`clients: reason "${reason}"`, await total(a), await L(`status = 'lost' AND "lostReason" = $1`, [reason]));
+  }
+  await a.goto(`${BASE}/leads?view=all`);
+  await choose(a, sel(a, "מתי לחזור"), "late", "next");
+  await choose(a, sel(a, "שיחות בלי מענה"), "1", "tries");
+  ok("clients: the filter button counts what is on", ((await a.locator("details.fbox > summary").textContent()) || "").includes("(2)"));
+  same("clients: two of the new filters together", await total(a), await L(`status IN ('new','process','noans','meet','resched','held','follow') AND "nextAt" < $1 AND attempts >= 1`, [ts(today0)]));
+  await a.click('.fgrid-foot a:has-text("ניקוי הכול")');
+  await a.waitForURL((u) => !u.searchParams.get("next")).catch(() => {});
+  await settle(a);
+  same("clients: clearing every filter", await total(a), await L());
 
   // =============================================================== meetings: the list
   const now = new Date();

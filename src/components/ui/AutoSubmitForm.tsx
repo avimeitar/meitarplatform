@@ -8,7 +8,9 @@ export function AutoSubmitForm(props: ComponentProps<"form">) {
     <form
       {...props}
       onChange={(e) => {
-        if (e.target instanceof HTMLSelectElement) e.currentTarget.requestSubmit();
+        // a choice from a list, or a whole date, applies at once
+        const t = e.target;
+        if (t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && t.type === "date" && (t.value === "" || /^\d{4}-\d{2}-\d{2}$/.test(t.value)))) e.currentTarget.requestSubmit();
         props.onChange?.(e);
       }}
     />

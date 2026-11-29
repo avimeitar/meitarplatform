@@ -72,7 +72,7 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
                   <span>
                     {c.leads ?? 0} לקוחות · {c.meetings ?? 0} פגישות · {c.tasks ?? 0} משימות · {c.projects ?? 0} פרויקטים
                   </span>
-                  <small className="muted">{b.kept.length ? `נשארו במערכת: ${b.kept.join(", ")}` : "לא נשאר אף פרויקט"}</small>
+                  <small className="muted">{b.what === "facebook" ? "הלקוחות שהגיעו מפייסבוק ומאינסטגרם" : b.kept.length ? `הכול. נשארו במערכת: ${b.kept.join(", ")}` : "הכול. לא נשאר אף פרויקט"}</small>
                 </li>
               );
             })}

@@ -4,7 +4,7 @@ import { Icon } from "@/components/Icon";
 import { ST, ST_ORDER } from "@/lib/crm/constants";
 import { getLists } from "@/lib/lists";
 import { fD } from "@/lib/crm/dates";
-import { createdRange, leadsQuery, VIEWS } from "@/lib/crm/leadViews";
+import { createdRange, FILTER_KEYS, leadsQuery, MEETING, NEXT, TRIES, VIEWS, WHEN, YES_NO } from "@/lib/crm/leadViews";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
 import { can, requirePageUser } from "@/lib/session";
@@ -20,7 +20,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const limit = Math.min(500, Math.max(50, Number(sp.limit) || 50));
 
   const orderBy: Prisma.LeadOrderByWithRelationInput[] = ["today", "noans", "resched", "follow"].includes(view.key) && !q ? [{ nextAt: "asc" }, { createdAt: "desc" }] : [{ createdAt: "desc" }];
-  const [rows, total, counts, projects, users, stored, lists] = await Promise.all([
+  const [rows, total, counts, projects, users, stored, lists, campaigns, storedReasons] = await Promise.all([
     prisma.lead.findMany({ where, orderBy, take: limit, include: { project: { select: { name: true } }, owner: { select: { name: true } } } }),
     prisma.lead.count({ where }),
     Promise.all(viewKeys.map((k) => prisma.lead.count({ where: { AND: [scope, VIEWS[k].where(u), ...filters] } }))),
@@ -29,6 +29,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     prisma.user.findMany({ where: { OR: [{ active: true, deletedAt: null }, { ownedLeads: { some: scope } }] }, orderBy: { name: "asc" }, select: { id: true, name: true, active: true, deletedAt: true } }),
     prisma.lead.groupBy({ by: ["source"], where: scope }),
     getLists(),
+    prisma.inquiry.groupBy({ by: ["campaign"], where: { campaign: { not: null }, lead: scope }, orderBy: { campaign: "asc" }, take: 300 }),
+    prisma.lead.groupBy({ by: ["lostReason"], where: { AND: [scope, { lostReason: { not: null } }] } }),
   ]);
   // who can receive clients: only people who are still here
   const people = users.filter((p) => p.active && !p.deletedAt).map((p) => ({ id: p.id, name: p.name }));
@@ -50,17 +52,23 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
   const keep = (extra: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    const merged = { view: view.key, project: sp.project, source: sp.source, status: sp.status, owner: sp.owner, from: sp.from, to: sp.to, filters: sp.filters, ...extra };
+    const merged: Record<string, string | undefined> = { view: view.key, ...Object.fromEntries(FILTER_KEYS.map((k) => [k, sp[k]])), ...extra };
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     return `/leads?${p.toString()}`;
   };
-  const fcount = [sp.project, sp.source, sp.status, manager ? sp.owner : undefined].filter(Boolean).length;
   const range = createdRange(sp);
+  const dated = !!(range.from || range.to);
+  // how many filters are on: the dates count once, and the client manager only for managers
+  const fcount = FILTER_KEYS.filter((k) => sp[k] && !["from", "to", "when"].includes(k) && (k !== "owner" || manager)).length + (dated || sp.when === "custom" ? 1 : 0);
+  const clearAll = keep(Object.fromEntries(FILTER_KEYS.map((k) => [k, undefined])));
   const rangeText = range.from && range.to ? (range.from.getTime() === range.to.getTime() ? `ב-${fD(range.from)}` : `בין ${fD(range.from)} ל-${fD(range.to)}`) : range.from ? `מ-${fD(range.from)}` : range.to ? `עד ${fD(range.to)}` : "";
   // the sources on the list first, then any other source clients came from (Fireberry, the intake API)
   const others = stored.map((x) => x.source).filter((x) => !lists.sources.includes(x));
   const sources = [...new Set([...lists.sources, ...others.sort((x, y) => x.localeCompare(y, "he")), ...(sp.source ? [sp.source] : [])])];
-  const showFilters = manager || sp.filters === "1";
+  const reasons = [...new Set([...lists.reasons.map((r) => r.label), ...storedReasons.map((r) => r.lostReason as string), ...(sp.reason ? [sp.reason] : [])])];
+  const campaignNames = [...new Set([...campaigns.map((c) => c.campaign as string), ...(sp.campaign ? [sp.campaign] : [])])];
+  const customDates = sp.when === "custom" || (!sp.when && dated);
+  const exportQuery = new URLSearchParams(Object.entries({ view: view.key, q: q || undefined, ...Object.fromEntries(FILTER_KEYS.map((k) => [k, sp[k]])) }).filter(([, v]) => v) as [string, string][]);
 
   return (
     <section>
@@ -70,7 +78,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </h1>
         {can(u, "leads.export") && (
           <div className="head-actions">
-            <a className="btn ghost" href={`/api/export/leads?${new URLSearchParams(Object.entries({ view: view.key, q: q || undefined, project: sp.project, source: sp.source, status: sp.status, owner: sp.owner, from: sp.from, to: sp.to }).filter(([, v]) => v) as [string, string][])}`}>
+            <a className="btn ghost" href={`/api/export/leads?${exportQuery}`}>
               <Icon name="upload" />
               ייצוא לאקסל
             </a>
@@ -87,71 +95,54 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </div>
       )}
       <div className="toolbar">
-        {!manager && !q && (
-          <Link className={"filter" + (fcount ? " on" : "")} href={keep({ filters: showFilters ? undefined : "1" })} aria-expanded={showFilters}>
-            <Icon name="filter" />
-            {showFilters ? "הסתרת הסינון" : "סינון"}
-            {fcount ? ` (${fcount})` : ""}
-          </Link>
-        )}
-        {showFilters && !q && (
-          <AutoSubmitForm className="filters" action="/leads">
-            <input type="hidden" name="view" value={view.key} />
-            {!manager && <input type="hidden" name="filters" value="1" />}
-            {range.from && <input type="hidden" name="from" value={sp.from} />}
-            {range.to && <input type="hidden" name="to" value={sp.to} />}
-            <label className="sel">
-              <span className="sr">פרויקט</span>
-              <select name="project" defaultValue={sp.project ?? ""}>
-                <option value="">כל הפרויקטים</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name + (p.active ? "" : " (לא פעיל)")}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="sel">
-              <span className="sr">מקור הגעה</span>
-              <select name="source" defaultValue={sp.source ?? ""}>
-                <option value="">כל המקורות</option>
-                {sources.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </label>
-            <label className="sel">
-              <span className="sr">סטטוס</span>
-              <select name="status" defaultValue={sp.status ?? ""}>
-                <option value="">כל הסטטוסים</option>
-                {ST_ORDER.map((s) => (
-                  <option key={s} value={s}>
-                    {ST[s].l}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {manager && (
-              <label className="sel">
-                <span className="sr">מנהל לקוח</span>
-                <select name="owner" defaultValue={sp.owner ?? ""}>
-                  <option value="">כל הצוות</option>
-                  <option value="none">לא שויכו</option>
-                  {owners.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <button type="submit" className="btn sm">
-              הצגה
-            </button>
-          </AutoSubmitForm>
+        {!q && (
+          <details className="fbox" open={fcount > 0}>
+            <summary className={"filter" + (fcount ? " on" : "")}>
+              <Icon name="filter" />
+              סינון{fcount ? ` (${fcount})` : ""}
+            </summary>
+            <AutoSubmitForm className="fgrid" action="/leads">
+              <input type="hidden" name="view" value={view.key} />
+              <Pick label="פרויקט" name="project" value={sp.project} options={[["", "כל הפרויקטים"], ["none", "בלי פרויקט"], ...projects.map((p) => [p.id, p.name + (p.active ? "" : " (לא פעיל)")] as [string, string])]} />
+              <Pick label="מקור הגעה" name="source" value={sp.source} options={[["", "כל המקורות"], ...sources.map((x) => [x, x] as [string, string])]} />
+              <Pick label="סטטוס" name="status" value={sp.status} options={[["", "כל הסטטוסים"], ...ST_ORDER.map((x) => [x, ST[x].l] as [string, string])]} />
+              {manager && <Pick label="מנהל לקוח" name="owner" value={sp.owner} options={[["", "כל הצוות"], ["none", "לא שויכו"], ...owners.map((p) => [p.id, p.name] as [string, string])]} />}
+              <Pick label="נכנסו" name="when" value={sp.when ?? (dated ? "custom" : "")} options={[["", "בכל זמן"], ...Object.entries(WHEN)]} />
+              {customDates && (
+                <>
+                  <label className="fsel">
+                    <span>מתאריך</span>
+                    <input type="date" name="from" defaultValue={sp.from ?? ""} />
+                  </label>
+                  <label className="fsel">
+                    <span>עד תאריך</span>
+                    <input type="date" name="to" defaultValue={sp.to ?? ""} />
+                  </label>
+                </>
+              )}
+              <Pick label="מתי לחזור" name="next" value={sp.next} options={[["", "בכל מועד"], ...Object.entries(NEXT)]} />
+              <Pick label="פגישות" name="meeting" value={sp.meeting} options={[["", "הכול"], ...Object.entries(MEETING)]} />
+              <Pick label="שיחות בלי מענה" name="tries" value={sp.tries} options={[["", "הכול"], ...Object.entries(TRIES)]} />
+              <Pick label="סיבה ל״לא רלוונטי״" name="reason" value={sp.reason} options={[["", "כל הסיבות"], ...reasons.map((x) => [x, x] as [string, string])]} />
+              {campaignNames.length > 0 && <Pick label="קמפיין" name="campaign" value={sp.campaign} options={[["", "כל הקמפיינים"], ...campaignNames.map((x) => [x, x] as [string, string])]} />}
+              <Pick label="אישור דיוור" name="consent" value={sp.consent} options={[["", "הכול"], ...Object.entries(YES_NO)]} />
+              <Pick label="אימייל" name="email" value={sp.email} options={[["", "הכול"], ["yes", "יש אימייל"], ["no", "אין אימייל"]]} />
+              <div className="fgrid-foot">
+                {!manager && <small className="muted">הסינון מציג את הלקוחות שלך.</small>}
+                <button type="submit" className="btn sm">
+                  הצגה
+                </button>
+                {fcount > 0 && (
+                  <Link className="btn sm ghost" href={clearAll}>
+                    ניקוי הכול
+                  </Link>
+                )}
+              </div>
+            </AutoSubmitForm>
+          </details>
         )}
         {rangeText && !q && (
-          <Link className="filter on" href={keep({ from: undefined, to: undefined })} aria-label={`נכנסו ${rangeText}. הסרת הסינון לפי תאריך`}>
+          <Link className="filter on" href={keep({ from: undefined, to: undefined, when: undefined })} aria-label={`נכנסו ${rangeText}. הסרת הסינון לפי תאריך`}>
             נכנסו {rangeText} <Icon name="x" />
           </Link>
         )}
@@ -171,5 +162,22 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </div>
       )}
     </section>
+  );
+}
+
+/** One filter: a visible name and its choices. A choice in the address that is not on the list is kept, so it shows as chosen. */
+function Pick({ label, name, value, options }: { label: string; name: string; value: string | undefined; options: [string, string][] }) {
+  const list = value && !options.some(([v]) => v === value) ? [...options, [value, value] as [string, string]] : options;
+  return (
+    <label className="fsel">
+      <span>{label}</span>
+      <select name={name} defaultValue={value ?? ""}>
+        {list.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

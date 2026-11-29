@@ -1168,3 +1168,14 @@ a.cev,a.mev{text-decoration:none}
 .legal h2{margin-top:24px;font-size:var(--fs-3)}
 .legal hr{margin:32px 0;border:0;border-top:1px solid var(--line)}
 .connect-points{margin:0 0 18px;padding-inline-start:20px;text-align:start;line-height:1.6;color:var(--ink-2)}
+/* the clients list's filters: one box, closed until a filter is on */
+.fbox{display:block}
+.fbox > summary{list-style:none;cursor:pointer}
+.fbox > summary::-webkit-details-marker{display:none}
+.fbox[open]{display:block;flex-basis:100%}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 12px;margin-top:10px;padding:12px;border:1px solid var(--line-soft);border-radius:12px;background:var(--surface)}
+.fsel{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:var(--fs-1);color:var(--ink-2)}
+.fsel select,.fsel input{width:100%;height:40px;padding:0 10px;border:1px solid var(--field-line);border-radius:9px;background:var(--surface);color:var(--ink);font-size:var(--fs-2)}
+.fgrid-foot{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+.fgrid-foot small{margin-inline-end:auto}
+@media (max-width:760px){.fgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.fsel select,.fsel input{height:44px}}
