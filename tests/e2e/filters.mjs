@@ -105,6 +105,8 @@ const settle = async (p) => {
   await p.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(150);
 };
+/** A saved view's kept filters. */
+const cleanRow = (r) => (r?.params && typeof r.params === "object" ? r.params : {});
 const param = (p, name) => new URL(p.url()).searchParams.get(name) ?? "";
 /** The select inside a label whose hidden text names it ("פרויקט", "מקור הגעה"...). */
 const sel = (p, label) => p.locator(`label:has(> span:text-is("${label}")) select`).first();
@@ -133,28 +135,47 @@ try {
   // =============================================================== clients, as a manager
   const total = (p) => num(p.locator("h1 .count-lg"));
   const L = (where = "true", params = []) => count(`"Lead" WHERE ${where}`, params);
-  const VIEWS = {
-    all: "true",
-    new: "status = 'new'",
-    unassigned: `"ownerId" IS NULL`,
-    noans: "status = 'noans'",
-    meet: "status = 'meet'",
-    resched: "status = 'resched'",
-    follow: "status IN ('held', 'follow')",
-    won: "status = 'won'",
-    lost: "status = 'lost'",
+  // the built-in views, as SQL on the same day (an agent sees each one on the clients they manage)
+  const OPEN_LEAD = `status IN ('new','process','noans','meet','resched','held','follow')`;
+  const d0 = sod(new Date());
+  const d1 = addDays(d0, 1);
+  const BUILT_IN = {
+    today: [`(status = 'new' OR (status IN ('process','noans','resched','held','follow') AND ("nextAt" < $1 OR "nextAt" IS NULL)))`, [ts(d1)]],
+    missed: [`${OPEN_LEAD} AND attempts >= 1`, []],
+    untouched: [`status = 'new' AND attempts = 0 AND NOT EXISTS (SELECT 1 FROM "Activity" x WHERE x."leadId" = "Lead".id AND x.kind IN ('call','miss'))`, []],
+    late: [`${OPEN_LEAD} AND "nextAt" < $1`, [ts(d0)]],
+    calltoday: [`${OPEN_LEAD} AND "nextAt" >= $1 AND "nextAt" < $2`, [ts(d0), ts(d1)]],
+    calltomorrow: [`${OPEN_LEAD} AND "nextAt" >= $1 AND "nextAt" < $2`, [ts(d1), ts(addDays(d1, 1))]],
+    meet: [`EXISTS (SELECT 1 FROM "Meeting" m WHERE m."leadId" = "Lead".id AND m.status = 'set' AND m."startAt" >= now())`, []],
+    follow: [`status IN ('held', 'follow')`, []],
+    resched: [`status = 'resched'`, []],
+    won: [`status = 'won'`, []],
+    lost: [`status = 'lost'`, []],
   };
+  const VIEWS = { all: ["true", []], unassigned: [`"ownerId" IS NULL`, []], ...BUILT_IN, mine: [`"ownerId" = $1`, [adminId]] };
+  const viewLink = (p, key) => p.locator(`.vpanel a.vitem[href="/leads?view=${key}"]`).first();
   await a.goto(`${BASE}/leads`);
-  for (const [key, where] of Object.entries(VIEWS)) {
-    const tab = a.locator(`.views a[href*="view=${key}&"], .views a[href$="view=${key}"]`).first();
+  ok("clients: the views panel is on the side", await a.locator(".vpanel").isVisible());
+  for (const [key, [where, params]] of Object.entries(VIEWS)) {
+    const tab = viewLink(a, key);
+    if (!(await tab.count())) {
+      ok(`clients: the "${key}" view is there`, false);
+      continue;
+    }
     const badge = await num(tab.locator("b"));
     await tab.click();
     await a.waitForURL((u) => u.searchParams.get("view") === key).catch(() => {});
     await settle(a);
-    const want = await L(where);
+    const want = await L(where, params);
     same(`clients: the "${key}" view lists its clients`, await total(a), want);
-    same(`clients: the "${key}" tab counts its clients`, badge, want);
+    same(`clients: the "${key}" view counts its clients`, badge, want);
+    ok(`clients: the "${key}" view is marked as open`, (await viewLink(a, key).getAttribute("aria-current")) === "page");
   }
+  // old addresses keep working
+  await a.goto(`${BASE}/leads?view=noans`);
+  same('clients: an old link to "noans" opens the missed calls', await total(a), await L(...VIEWS.missed));
+  await a.goto(`${BASE}/leads?view=new`);
+  same('clients: an old link to "new" opens the untouched ones', await total(a), await L(...VIEWS.untouched));
 
   await a.goto(`${BASE}/leads?view=all`);
   const all = await L();
@@ -203,17 +224,22 @@ try {
     same(`clients: client manager "${o.label}"`, await total(a), o.value === "none" ? await L(`"ownerId" IS NULL`) : await L(`"ownerId" = $1`, [o.value]));
   }
   await choose(a, sel(a, "מנהל לקוח"), "", "owner");
-  // two filters together, then a view tab that keeps them
+  // two filters together, on a view; then a built-in view starts again without them
   const big = (await rows(`SELECT "projectId" AS id FROM "Lead" WHERE "projectId" IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1`))[0].id;
+  await a.goto(`${BASE}/leads?view=unassigned`);
+  await choose(a, sel(a, "פרויקט"), big, "project");
+  await choose(a, sel(a, "סטטוס"), "new", "status");
+  ok("clients: a filter keeps the view", param(a, "view") === "unassigned");
+  same("clients: view, project and status together", await total(a), await L(`"projectId" = $1 AND status = 'new' AND "ownerId" IS NULL`, [big]));
+  ok("clients: the export follows the filters", /project=.*status=new/.test((await a.locator('a:has-text("ייצוא לאקסל")').getAttribute("href")) ?? ""));
+  await viewLink(a, "all").click();
+  await a.waitForURL((u) => u.searchParams.get("view") === "all").catch(() => {});
+  await settle(a);
+  ok("clients: a built-in view starts without the filters", !param(a, "project") && !param(a, "status"));
+  same("clients: back to every client", await total(a), await L());
   await choose(a, sel(a, "פרויקט"), big, "project");
   await choose(a, sel(a, "סטטוס"), "new", "status");
   same("clients: project and status together", await total(a), await L(`"projectId" = $1 AND status = 'new'`, [big]));
-  await a.click(`.views a[href*="view=unassigned"]`);
-  await a.waitForURL((u) => u.searchParams.get("view") === "unassigned").catch(() => {});
-  await settle(a);
-  ok("clients: a view tab keeps the filters", param(a, "project") === big && param(a, "status") === "new");
-  same("clients: view, project and status together", await total(a), await L(`"projectId" = $1 AND status = 'new' AND "ownerId" IS NULL`, [big]));
-  ok("clients: the export follows the filters", /project=.*status=new/.test((await a.locator('a:has-text("ייצוא לאקסל")').getAttribute("href")) ?? ""));
   // the days they came in (the links from the performance screen)
   const from = addDays(sod(new Date()), -6);
   const to = sod(new Date());
@@ -252,27 +278,26 @@ try {
   const g = await (await browser.newContext(desk)).newPage();
   g.on("pageerror", (e) => errors.push("agent: " + e.message));
   await login(g, AGENT);
-  const tomorrow = addDays(sod(new Date()), 1);
-  const AGENT_VIEWS = {
-    today: [`"ownerId" = $1 AND (status = 'new' OR (status IN ('process', 'noans', 'resched', 'held', 'follow') AND ("nextAt" < $2 OR "nextAt" IS NULL)))`, [agentId, ts(tomorrow)]],
-    mine: [`"ownerId" = $1`, [agentId]],
-    new: ["status = 'new'", []],
-    resched: ["status = 'resched'", []],
-    all: ["true", []],
-  };
+  // every built-in view, on the clients this agent manages
+  const mineOnly = ([where, params]) => [`"ownerId" = $${params.length + 1} AND ${where}`, [...params, agentId]];
   await g.goto(`${BASE}/leads`);
-  for (const [key, [where, params]] of Object.entries(AGENT_VIEWS)) {
-    const tab = g.locator(`.views a[href*="view=${key}&"], .views a[href$="view=${key}"]`).first();
+  same("agent clients: opens on their own clients", await total(g), await L(`"ownerId" = $1`, [agentId]));
+  ok("agent clients: no view of every client or of the unassigned", !(await viewLink(g, "all").count()) && !(await viewLink(g, "unassigned").count()));
+  for (const [key, view] of Object.entries({ ...BUILT_IN, mine: ["true", []] })) {
+    const tab = viewLink(g, key);
     if (!(await tab.count())) {
       ok(`agent clients: the "${key}" view is there`, false);
       continue;
     }
+    const badge = await num(tab.locator("b"));
     await tab.click();
     await g.waitForURL((u) => u.searchParams.get("view") === key).catch(() => {});
     await settle(g);
-    same(`agent clients: the "${key}" view`, await total(g), await L(where, params));
+    const want = await L(...mineOnly(view));
+    same(`agent clients: the "${key}" view`, await total(g), want);
+    same(`agent clients: the "${key}" view counts their clients`, badge, want);
   }
-  await g.click('.views a[href*="view=mine"]');
+  await viewLink(g, "mine").click();
   await settle(g);
   ok("agent clients: no filter by client manager", (await g.locator('label:has(> span:text-is("מנהל לקוח")) select').count()) === 0);
   await choose(g, sel(g, "סטטוס"), "process", "status");
@@ -282,9 +307,129 @@ try {
   await choose(g, sel(g, "פרויקט"), agentProj.value, "project");
   same(`agent clients: "mine" with a status and a project`, await total(g), await L(`"ownerId" = $1 AND status = 'process' AND "projectId" = $2`, [agentId, agentProj.value]));
 
-  // an agent's filter shows only the clients they manage, also on "כל הלקוחות"
+  // an agent's filter shows only the clients they manage, also from an old link to "כל הלקוחות"
   await g.goto(`${BASE}/leads?view=all&status=new`);
   same(`agent clients: a filter on "all" shows their own`, await total(g), await L(`"ownerId" = $1 AND status = 'new'`, [agentId]));
+
+  // =============================================================== saved views
+  await db.query(`DELETE FROM "SavedView" WHERE name LIKE 'בדיקה:%'`);
+  const repName = (await rows(`SELECT name FROM "user" WHERE id = $1`, [agentId]))[0].name;
+  const drawer = (p) => p.locator("aside.drawer");
+  /** "שמירה כתצוגה" from the filter box, the way a person does it. */
+  async function saveAs(p, name, share, forName) {
+    if (await p.locator("details.fbox:not([open]) > summary").count()) await p.click("details.fbox > summary");
+    await p.click('.fgrid-foot button:has-text("שמירה כתצוגה")');
+    await drawer(p).locator('input[placeholder^="למשל"]').fill(name);
+    if (share) await drawer(p).locator(`label.check:has-text("${share}") input`).check();
+    if (forName) await drawer(p).locator(".vshare select").selectOption({ label: forName });
+    await drawer(p).locator('button[type=submit]:has-text("שמירה")').click();
+    await p.waitForURL((u) => !!u.searchParams.get("sv"), { timeout: 15000 }).catch(() => {});
+    await settle(p);
+    return param(p, "sv");
+  }
+  const savedLink = (p, id) => p.locator(`.vpanel a.vitem[href^="/leads?sv=${id}"]`).first();
+  const viewRow = async (id) => (await rows(`SELECT * FROM "SavedView" WHERE id = $1`, [id]))[0];
+
+  // a manager saves what is on screen, for themselves
+  await a.goto(`${BASE}/leads?view=all&project=${big}&status=new`);
+  const mineId = await saveAs(a, "בדיקה: חדשים בפרויקט הגדול");
+  ok("views: saving opens the new view", !!mineId && (await viewRow(mineId))?.shareWith === "me");
+  same("views: the saved view lists its clients", await total(a), await L(`"projectId" = $1 AND status = 'new'`, [big]));
+  ok("views: it is under \"התצוגות שלי\"", (await a.locator('.vpanel .vsec:has(h3:text-is("התצוגות שלי")) a.vitem:has-text("בדיקה: חדשים בפרויקט הגדול")').count()) === 1);
+  same("views: the panel counts it", await num(savedLink(a, mineId).locator("b")), await L(`"projectId" = $1 AND status = 'new'`, [big]));
+  ok("views: it is marked as open", (await savedLink(a, mineId).getAttribute("aria-current")) === "page");
+  ok("views: it is in the side menu under clients", (await a.locator('.nav .nav-sub a:has-text("בדיקה: חדשים בפרויקט הגדול")').count()) === 1);
+  ok("views: nothing to update yet", !(await a.locator('.svbar button:has-text("עדכון התצוגה")').count()));
+  // change a filter on it, then update it
+  await choose(a, sel(a, "סטטוס"), "process", "status");
+  ok("views: a filter keeps the view open", param(a, "sv") === mineId);
+  await a.click('.svbar button:has-text("עדכון התצוגה")');
+  await a.waitForURL((u) => u.searchParams.get("status") === "process" && u.searchParams.get("sv") === mineId).catch(() => {});
+  await settle(a);
+  ok("views: updating keeps what is on screen", cleanRow(await viewRow(mineId)).status === "process");
+  ok("views: after updating, nothing to update", !(await a.locator('.svbar button:has-text("עדכון התצוגה")').count()));
+  // rename
+  await a.click('.svbar button:has-text("שינוי שם")');
+  await drawer(a).locator("input").fill("בדיקה: בטיפול בפרויקט הגדול");
+  await drawer(a).locator('button[type=submit]').click();
+  await settle(a);
+  await a.reload();
+  await settle(a);
+  ok("views: renaming", (await savedLink(a, mineId).textContent())?.includes("בדיקה: בטיפול בפרויקט הגדול"));
+
+  // a manager makes a view for one agent, and one for the whole team
+  await a.goto(`${BASE}/leads?view=all&status=process`);
+  const forAgentId = await saveAs(a, "בדיקה: בטיפול של הנציג", "נציג אחד", repName);
+  const forAgent = await viewRow(forAgentId);
+  ok("views: made for one agent", forAgent?.shareWith === "user" && forAgent?.forUserId === agentId && cleanRow(forAgent).owner === agentId);
+  same("views: a manager sees it on that agent's clients", await total(a), await L(`"ownerId" = $1 AND status = 'process'`, [agentId]));
+  ok("views: a manager finds it in the agent's folder", (await a.locator(`.vpanel details.vfolder:has(summary:has-text("${repName}")) a.vitem:has-text("בדיקה: בטיפול של הנציג")`).count()) === 1);
+  await a.goto(`${BASE}/leads?view=all&status=lost`);
+  const teamId = await saveAs(a, "בדיקה: לא רלוונטיים של הצוות", "כל הצוות");
+  ok("views: shared with the team", (await viewRow(teamId))?.shareWith === "team");
+  same("views: the team view, for a manager", await total(a), await L(`status = 'lost'`));
+
+  // the agent sees what was made for them and for the team, on their own clients, and cannot change them
+  await g.goto(`${BASE}/leads`);
+  await settle(g);
+  ok("views: the agent has the view made for them", (await g.locator('.vpanel .vsec:has(h3:text-is("התצוגות שלי")) a.vitem:has-text("בדיקה: בטיפול של הנציג")').count()) === 1);
+  ok("views: the agent has the team view", (await g.locator('.vpanel .vsec:has(h3:text-is("של הצוות")) a.vitem:has-text("בדיקה: לא רלוונטיים של הצוות")').count()) === 1);
+  ok("views: the agent does not see the manager's own view", !(await savedLink(g, mineId).count()));
+  ok("views: the agent has no folders of other people", !(await g.locator(".vpanel details.vfolder").count()));
+  same("views: the agent's count of the view made for them", await num(savedLink(g, forAgentId).locator("b")), await L(`"ownerId" = $1 AND status = 'process'`, [agentId]));
+  await savedLink(g, forAgentId).click();
+  await g.waitForURL((u) => u.searchParams.get("sv") === forAgentId).catch(() => {});
+  await settle(g);
+  same("views: the agent opens the view made for them", await total(g), await L(`"ownerId" = $1 AND status = 'process'`, [agentId]));
+  ok("views: the agent cannot change a manager's view", !(await g.locator('.svbar button:has-text("מחיקה"), .svbar button:has-text("שינוי שם")').count()));
+  await savedLink(g, teamId).click();
+  await g.waitForURL((u) => u.searchParams.get("sv") === teamId).catch(() => {});
+  await settle(g);
+  same("views: the team view, on the agent's own clients", await total(g), await L(`"ownerId" = $1 AND status = 'lost'`, [agentId]));
+  await g.goto(`${BASE}/leads?sv=${mineId}`);
+  ok("views: another person's private view does not open", !(await g.locator(".svbar").count()));
+
+  // the agent makes their own view, on "הלקוחות שלי"
+  await g.goto(`${BASE}/leads?view=mine&status=new`);
+  if (await g.locator("details.fbox:not([open]) > summary").count()) await g.click("details.fbox > summary");
+  await g.click('.fgrid-foot button:has-text("שמירה כתצוגה")');
+  ok("views: an agent saves only for themselves", !(await drawer(g).locator(".vshare").count()));
+  await g.click("aside.drawer .ib[aria-label='סגירה']");
+  const agentViewId = await saveAs(g, "בדיקה: החדשים שלי");
+  const agentView = await viewRow(agentViewId);
+  ok("views: the agent's view is kept on them", agentView?.createdById === agentId && agentView?.shareWith === "me" && cleanRow(agentView).owner === agentId);
+  same("views: the agent's view lists their clients", await total(g), await L(`"ownerId" = $1 AND status = 'new'`, [agentId]));
+  ok("views: the agent can change their own view", (await g.locator('.svbar button:has-text("מחיקה")').count()) === 1);
+  ok("views: nothing to update on the agent's new view", !(await g.locator('.svbar button:has-text("עדכון התצוגה")').count()));
+  ok("views: the agent's view is in their side menu", (await g.locator('.nav .nav-sub a:has-text("בדיקה: החדשים שלי")').count()) === 1);
+
+  // the manager sees the agent's view in the agent's folder, on the agent's clients
+  await a.goto(`${BASE}/leads`);
+  const inFolder = a.locator(`.vpanel details.vfolder:has(summary:has-text("${repName}")) a.vitem:has-text("בדיקה: החדשים שלי")`);
+  ok("views: a manager finds an agent's own view in the agent's folder", (await inFolder.count()) === 1);
+  same("views: a manager counts it on the agent's clients", await num(inFolder.locator("b")), await L(`"ownerId" = $1 AND status = 'new'`, [agentId]));
+  await a.locator(`.vpanel details.vfolder:has(summary:has-text("${repName}")) > summary`).click();
+  await inFolder.click();
+  await a.waitForURL((u) => u.searchParams.get("sv") === agentViewId).catch(() => {});
+  await settle(a);
+  same("views: a manager opens an agent's view", await total(a), await L(`"ownerId" = $1 AND status = 'new'`, [agentId]));
+  ok("views: an agent's view opened by a manager has nothing to update", !(await a.locator('.svbar button:has-text("עדכון התצוגה")').count()));
+
+  // deleting
+  await g.goto(`${BASE}/leads?sv=${agentViewId}`);
+  await g.click('.svbar button:has-text("מחיקה")');
+  await drawer(g).locator('button:has-text("כן, למחוק")').click();
+  await g.waitForURL((u) => !u.searchParams.get("sv")).catch(() => {});
+  await settle(g);
+  ok("views: an agent deletes their own view", !(await viewRow(agentViewId)));
+  for (const id of [mineId, forAgentId, teamId]) {
+    await a.goto(`${BASE}/leads?sv=${id}`);
+    await a.click('.svbar button:has-text("מחיקה")');
+    await drawer(a).locator('button:has-text("כן, למחוק")').click();
+    await a.waitForURL((u) => !u.searchParams.get("sv")).catch(() => {});
+    await settle(a);
+  }
+  same("views: a manager deletes views", await count(`"SavedView" WHERE name LIKE 'בדיקה:%'`), 0);
 
   // =============================================================== clients: the other filters, as a manager
   const today0 = sod(new Date());

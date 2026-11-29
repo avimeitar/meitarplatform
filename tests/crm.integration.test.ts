@@ -16,7 +16,7 @@ d("CRM rules on a real database", () => {
     ({ prisma } = await import("@/lib/db"));
     crm = await import("@/lib/crm/service");
     undo = await import("@/lib/undo");
-    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "PushSubscription", "ArchiveRecord", "ArchiveBatch", "MetaForm", "MetaPage", "MetaInvite", "MetaLead", "SourceCode", "session", "account", "user", "Role" CASCADE');
+    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "PushSubscription", "ArchiveRecord", "ArchiveBatch", "MetaForm", "MetaPage", "MetaInvite", "MetaLead", "SourceCode", "SavedView", "session", "account", "user", "Role" CASCADE');
     const role = await prisma.role.create({ data: { key: "agent", name: "סוכן", permissions: ["leads.view_all", "leads.create", "leads.edit"] } });
     const u = await prisma.user.create({ data: { id: "u-test", name: "סוכנת בדיקה", email: "t@users.meitar.invalid", roleId: role.id, autoAssign: true } });
     by = { id: u.id, name: u.name };
@@ -511,5 +511,80 @@ d("CRM rules on a real database", () => {
     // the same client comes back: a new client, and the archive still knows the old one
     expect((await archive.archivedClient("+972500000801"))?.id).toBe(client.id);
     expect((await newLead("+972500000801")).duplicate).toBe(false);
+  });
+
+  it("saved views: who sees which, who may change them, and the clients each one shows", async () => {
+    const sv = await import("@/lib/savedViews");
+    const { leadsQuery } = await import("@/lib/crm/leadViews");
+    type Me = import("@/lib/session").CurrentUser;
+    const role = await prisma.role.findFirstOrThrow();
+    const person = async (id: string, name: string, permissions: string[]): Promise<Me> => {
+      await prisma.user.create({ data: { id, name, email: `${id}@users.meitar.invalid`, roleId: role.id } });
+      return { id, name, firstName: name, phone: null, email: `${id}@users.meitar.invalid`, roleId: role.id, roleName: "", roleKey: null, permissions } as Me;
+    };
+    const boss = await person("u-sv-boss", "מנהלת", ["leads.view_all", "leads.assign"]);
+    const dana = await person("u-sv-dana", "דנה", ["leads.view_all"]);
+    const yoni = await person("u-sv-yoni", "יוני", ["leads.view_all"]);
+    for (const [i, owner, status] of [
+      [1, dana.id, "new"],
+      [2, dana.id, "new"],
+      [3, dana.id, "process"],
+      [4, yoni.id, "new"],
+    ] as const)
+      await prisma.lead.create({ data: { name: "לקוח תצוגה", phone: `+97250000097${i}`, source: "בדיקת תצוגות", ownerId: owner, status } });
+    const shown = (u: Me, params: unknown) => prisma.lead.count({ where: { AND: [leadsQuery(u, sv.cleanParams(params)).where, { source: "בדיקת תצוגות" }] } });
+
+    // an agent's own view, saved on "הלקוחות שלי": kept on that agent, the built-in view left out
+    const danaParams = sv.ownedParams(sv.cleanParams({ view: "mine", status: "new", junk: "x", sort: "next" }), dana.id);
+    expect(danaParams).toEqual({ status: "new", sort: "next", owner: dana.id });
+    const danaView = await prisma.savedView.create({ data: { name: "החדשים שלי", createdById: dana.id, params: danaParams } });
+    // made by the manager: for Yoni, for the team, and for herself
+    const forYoni = await prisma.savedView.create({ data: { name: "חדשים ליוני", shareWith: "user", createdById: boss.id, forUserId: yoni.id, params: sv.ownedParams({ status: "new" }, yoni.id) } });
+    const team = await prisma.savedView.create({ data: { name: "בטיפול", shareWith: "team", createdById: boss.id, params: { status: "process" } } });
+    const bossOwn = await prisma.savedView.create({ data: { name: "של המנהלת", createdById: boss.id, params: { view: "all" } } });
+
+    const ids = (vs: { id: string }[]) => vs.map((v) => v.id).sort();
+    const d = await sv.visibleViews(dana);
+    expect(ids(d.mine)).toEqual([danaView.id]);
+    expect(ids(d.team)).toEqual([team.id]);
+    expect(d.people).toEqual([]);
+    const y = await sv.visibleViews(yoni);
+    expect(ids(y.mine)).toEqual([forYoni.id]);
+    expect(y.mine[0].from).toBe("מנהלת");
+    const b = await sv.visibleViews(boss);
+    expect(ids(b.mine)).toEqual([bossOwn.id]);
+    expect(ids(b.team)).toEqual([team.id]);
+    expect(b.people.map((p) => [p.name, ids(p.views)])).toEqual([
+      ["דנה", [danaView.id]],
+      ["יוני", [forYoni.id]],
+    ]);
+
+    // nobody opens a view they may not see
+    expect(await sv.findVisibleView(dana, bossOwn.id)).toBeNull();
+    expect(await sv.findVisibleView(dana, forYoni.id)).toBeNull();
+    expect((await sv.findVisibleView(dana, team.id))?.id).toBe(team.id);
+    expect((await sv.findVisibleView(boss, danaView.id))?.id).toBe(danaView.id);
+    // an agent changes only their own; a manager changes any
+    expect(sv.canEditView(danaView, dana)).toBe(true);
+    expect(sv.canEditView(team, dana)).toBe(false);
+    expect(sv.canEditView(forYoni, yoni)).toBe(false);
+    expect(sv.canEditView(danaView, boss)).toBe(true);
+
+    // each view shows the clients it is about, for whoever opens it
+    expect(await shown(dana, danaView.params)).toBe(2);
+    expect(await shown(boss, danaView.params)).toBe(2);
+    expect(await shown(yoni, forYoni.params)).toBe(1);
+    expect(await shown(boss, forYoni.params)).toBe(1);
+    expect(await shown(dana, team.params)).toBe(1);
+    expect(await shown(yoni, team.params)).toBe(0);
+    expect(await shown(boss, team.params)).toBe(1);
+    // an agent cannot widen a view to someone else's clients through the address
+    expect(await shown(dana, { owner: yoni.id })).toBe(3);
+
+    // the same filters are the same view, whatever the address says about the client manager or the built-in view
+    expect(sv.sameParams({ view: "mine", status: "new", sort: "next" }, danaParams, false)).toBe(true);
+    expect(sv.sameParams({ status: "process" }, danaParams, false)).toBe(false);
+    expect(sv.sameParams({ status: "new", sort: "next" }, danaParams, true)).toBe(false);
+    expect(sv.viewHref(danaView)).toBe(`/leads?sv=${danaView.id}&status=new&owner=${dana.id}&sort=next`);
   });
 });

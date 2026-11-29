@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { createContext, Fragment, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import { signOutAction } from "@/app/actions/auth";
 import { Icon, type IconName } from "@/components/Icon";
 import { useDrawer, Overlays } from "@/components/ui/Overlays";
@@ -21,6 +21,7 @@ export type ShellUser = { id: string; name: string; firstName: string; roleName:
 export type NavCounts = Partial<Record<"work" | "leads" | "meetings" | "tasks", number>>;
 
 // hours: shown to whoever reports hours, and to whoever manages them
+export type SavedViewLink = { id: string; name: string; href: string };
 type NavItem = { href: string; label: string; icon: IconName; key?: keyof NavCounts; need?: Permission[]; hours?: true };
 const NAV: { group: string; items: NavItem[] }[] = [
   {
@@ -62,7 +63,7 @@ function initials(name: string) {
   return (p[0]?.[0] ?? "") + (p[1]?.[0] ?? "");
 }
 
-function ShellInner({ user, counts, projects, people, shift, lists, children }: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; lists: ClientLists; children: ReactNode }) {
+function ShellInner({ user, counts, projects, people, shift, lists, views, children }: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; lists: ClientLists; views: SavedViewLink[]; children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const drawer = useDrawer();
@@ -121,11 +122,19 @@ function ShellInner({ user, counts, projects, people, shift, lists, children }: 
                 {items.map((it) => {
                   const n = it.key ? counts[it.key] : 0;
                   return (
-                    <Link key={it.href} href={it.href} className={active(it.href) ? "on" : ""} aria-current={active(it.href) ? "page" : undefined}>
-                      <Icon name={it.icon} />
-                      {it.label}
-                      {n ? <span className="count">{n}</span> : null}
-                    </Link>
+                    <Fragment key={it.href}>
+                      <Link href={it.href} className={active(it.href) ? "on" : ""} aria-current={active(it.href) ? "page" : undefined}>
+                        <Icon name={it.icon} />
+                        {it.label}
+                        {n ? <span className="count">{n}</span> : null}
+                      </Link>
+                      {/* the person's saved views of the clients list */}
+                      {it.href === "/leads" && views.length > 0 && (
+                        <Suspense fallback={<ViewLinks views={views} current={null} />}>
+                          <CurrentViewLinks views={views} />
+                        </Suspense>
+                      )}
+                    </Fragment>
                   );
                 })}
               </div>
@@ -211,7 +220,26 @@ function ShellInner({ user, counts, projects, people, shift, lists, children }: 
   );
 }
 
-export function Shell(props: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; meetingHost: string | null; lists: ClientLists; appUrl: string; children: ReactNode }) {
+/** The person's saved views, under "לקוחות" in the menu. */
+function ViewLinks({ views, current }: { views: SavedViewLink[]; current: string | null }) {
+  return (
+    <div className="nav-sub" aria-label="התצוגות שלי">
+      {views.map((v) => (
+        <Link key={v.id} href={v.href} className={current === v.id ? "on" : ""} aria-current={current === v.id ? "page" : undefined}>
+          {v.name}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+function CurrentViewLinks({ views }: { views: SavedViewLink[] }) {
+  const pathname = usePathname();
+  const sv = useSearchParams().get("sv");
+  return <ViewLinks views={views} current={pathname === "/leads" ? sv : null} />;
+}
+
+export function Shell(props: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; meetingHost: string | null; lists: ClientLists; appUrl: string; views: SavedViewLink[]; children: ReactNode }) {
   // above the overlays, so sheets opened in the drawer can read it too
   return (
     <ShellDataProvider value={{ meId: props.user.id, meName: props.user.firstName, appUrl: props.appUrl, people: props.people, meetingHost: props.meetingHost, lists: props.lists }}>

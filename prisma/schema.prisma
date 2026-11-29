@@ -571,3 +571,21 @@ model MetaLead {
   id      String   @id
   takenAt DateTime @default(now())
 }
+
+/// A saved view of the clients list: a built-in view, filters and order, under a name. It belongs to whoever made it,
+/// to the whole team, or (made by a manager) to one agent.
+model SavedView {
+  id          String   @id @default(cuid())
+  name        String
+  /// "me": the person who made it; "team": everyone; "user": the agent in forUserId
+  shareWith   String   @default("me")
+  createdById String
+  forUserId   String?
+  /// the address of the view, e.g. {"view":"missed","project":"...","sort":"next","owner":"..."}
+  params      Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdById])
+  @@index([forUserId])
+}

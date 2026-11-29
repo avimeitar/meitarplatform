@@ -206,7 +206,7 @@ try {
     await p.click('.drawer button:has-text("לא עכשיו")');
   } else ok("queue has leads (seed demo data first)", false);
   await p.goto(`${BASE}/leads`);
-  ok("agents get five simple views", (await p.locator(".views .view").count()) === 5);
+  ok("agents get the built-in views on their own clients, without every client", (await p.locator(".vpanel a.vitem[href^=\"/leads?view=\"]").count()) === 12 && !(await p.locator('.vpanel a.vitem[href="/leads?view=all"]').count()));
   ok("no multi-select for agents", (await p.locator(".leads input[type=checkbox]").count()) === 0);
   await p.click(".leads tbody tr >> nth=0");
   await p.waitForURL(/\/leads\/[^/?]+$/);

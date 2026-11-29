@@ -5,28 +5,53 @@ import { isLeadStatus, OPEN_STATUSES } from "./constants";
 import { addDays, monthStart, sod, weekStart } from "./dates";
 import { leadScope } from "./views";
 
-export type LeadView = { key: string; label: string; where: (u: CurrentUser) => Prisma.LeadWhereInput };
+export type LeadView = { key: string; label: string; where: (u: CurrentUser) => Prisma.LeadWhereInput; byNext?: true };
 
+const open = { status: { in: OPEN_STATUSES } };
+const tomorrow = () => addDays(sod(new Date()), 1);
+
+/**
+ * The built-in views. An agent sees each of them on the clients they manage; a manager sees the whole team
+ * (and can narrow it to one client manager with the filter). `byNext` views are ordered by when to call back.
+ */
 export const VIEWS: Record<string, LeadView> = {
-  // like the call queue: new leads, and open leads whose time has come or that have no date set
+  all: { key: "all", label: "כל הלקוחות", where: () => ({}) },
+  unassigned: { key: "unassigned", label: "לא שויכו", where: () => ({ ownerId: null }) },
+  // like the call queue: new clients, and open ones whose time has come or that have no date set
   today: {
     key: "today",
     label: "לטפל היום",
-    where: (u) => ({ ownerId: u.id, OR: [{ status: "new" }, { status: { in: OPEN_STATUSES.filter((s) => s !== "new" && s !== "meet") }, OR: [{ nextAt: { lt: addDays(sod(new Date()), 1) } }, { nextAt: null }] }] }),
+    byNext: true,
+    where: () => ({ OR: [{ status: "new" }, { status: { in: OPEN_STATUSES.filter((s) => s !== "new" && s !== "meet") }, OR: [{ nextAt: { lt: tomorrow() } }, { nextAt: null }] }] }),
   },
-  mine: { key: "mine", label: "הלקוחות שלי", where: (u) => ({ ownerId: u.id }) },
-  all: { key: "all", label: "כל הלקוחות", where: () => ({}) },
-  new: { key: "new", label: "חדשים", where: () => ({ status: "new" }) },
-  unassigned: { key: "unassigned", label: "לא שויכו", where: () => ({ ownerId: null }) },
-  noans: { key: "noans", label: "אין מענה", where: () => ({ status: "noans" }) },
-  meet: { key: "meet", label: "נקבעה פגישה", where: () => ({ status: "meet" }) },
-  resched: { key: "resched", label: "לתאם מחדש", where: () => ({ status: "resched" }) },
-  follow: { key: "follow", label: "אחרי פגישה", where: () => ({ status: { in: ["held", "follow"] } }) },
-  won: { key: "won", label: "נחתמו", where: () => ({ status: "won" }) },
+  // the last calls went unanswered (an answered call starts the count again)
+  missed: { key: "missed", label: "שיחות שלא נענו", byNext: true, where: () => ({ ...open, attempts: { gte: 1 } }) },
+  untouched: { key: "untouched", label: "חדשים שעוד לא טופלו", where: () => ({ status: "new", attempts: 0, activities: { none: { kind: { in: ["call", "miss"] } } } }) },
+  late: { key: "late", label: "באיחור", byNext: true, where: () => ({ ...open, nextAt: { lt: sod(new Date()) } }) },
+  calltoday: { key: "calltoday", label: "לחזור היום", byNext: true, where: () => ({ ...open, nextAt: { gte: sod(new Date()), lt: tomorrow() } }) },
+  calltomorrow: { key: "calltomorrow", label: "לחזור מחר", byNext: true, where: () => ({ ...open, nextAt: { gte: tomorrow(), lt: addDays(tomorrow(), 1) } }) },
+  meet: { key: "meet", label: "פגישה קרובה", where: () => ({ meetings: { some: { status: "set", startAt: { gte: new Date() } } } }) },
+  follow: { key: "follow", label: "המשך טיפול לאחר פגישה", byNext: true, where: () => ({ status: { in: ["held", "follow"] } }) },
+  resched: { key: "resched", label: "לתאם מחדש", byNext: true, where: () => ({ status: "resched" }) },
+  won: { key: "won", label: "נחתמה עסקה", where: () => ({ status: "won" }) },
   lost: { key: "lost", label: "לא רלוונטי", where: () => ({ status: "lost" }) },
+  mine: { key: "mine", label: "הלקוחות שלי", where: (u) => ({ ownerId: u.id }) },
 };
-const AGENT_VIEWS = ["today", "mine", "new", "resched", "all"];
-const MANAGER_VIEWS = ["all", "new", "unassigned", "noans", "meet", "resched", "follow", "won", "lost"];
+const SHARED_VIEWS = ["today", "missed", "untouched", "late", "calltoday", "calltomorrow", "meet", "follow", "resched", "won", "lost", "mine"];
+const AGENT_VIEWS = SHARED_VIEWS;
+const MANAGER_VIEWS = ["all", "unassigned", ...SHARED_VIEWS];
+/** Old addresses (bookmarks, links) keep working. */
+const RENAMED: Record<string, string> = { noans: "missed", new: "untouched" };
+
+/** How the list is ordered. */
+export const SORTS: Record<string, string> = { new: "החדשים קודם", next: "לפי מתי לחזור", old: "הוותיקים קודם", name: "לפי שם" };
+export function leadOrder(sort: string | undefined, view: LeadView, searching: boolean): Prisma.LeadOrderByWithRelationInput[] {
+  const key = sort && SORTS[sort] ? sort : view.byNext && !searching ? "next" : "new";
+  if (key === "next") return [{ nextAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }];
+  if (key === "old") return [{ createdAt: "asc" }];
+  if (key === "name") return [{ name: "asc" }];
+  return [{ createdAt: "desc" }];
+}
 
 type Params = Record<string, string | undefined>;
 
@@ -42,6 +67,8 @@ function day(s: string | undefined): Date | null {
 
 /** Every filter the clients list knows, as it appears in the address. The screen and its Excel export share them. */
 export const FILTER_KEYS = ["project", "source", "status", "owner", "when", "from", "to", "next", "reason", "campaign", "tries", "meeting", "consent", "email"] as const;
+/** What a saved view keeps: the built-in view it starts from, the filters, and the order. */
+export const VIEW_KEYS = ["view", ...FILTER_KEYS, "sort"] as const;
 
 /** When the client came in: quick choices, or "טווח אחר" with two dates. */
 export const WHEN: Record<string, string> = { today: "היום", yesterday: "אתמול", week: "השבוע", d7: "7 הימים האחרונים", month: "החודש", lmonth: "החודש שעבר", d30: "30 הימים האחרונים", d90: "90 הימים האחרונים", custom: "טווח אחר" };
@@ -111,11 +138,12 @@ export function leadFilters(sp: Params, manager: boolean, now = new Date()): Pri
 export function leadsQuery(u: CurrentUser, sp: Params) {
   const manager = can(u, "leads.assign");
   const viewKeys = (manager ? MANAGER_VIEWS : AGENT_VIEWS).filter((k) => k !== "all" || can(u, "leads.view_all"));
-  const view = VIEWS[sp.view ?? ""] && viewKeys.includes(sp.view ?? "") ? VIEWS[sp.view as string] : VIEWS[manager ? "all" : "mine"];
+  const asked = RENAMED[sp.view ?? ""] ?? sp.view ?? "";
+  const view = VIEWS[asked] && viewKeys.includes(asked) ? VIEWS[asked] : VIEWS[manager ? "all" : "mine"];
   const q = (sp.q ?? "").trim().slice(0, 60);
   const filters = leadFilters(sp, manager);
-  // an agent filters the clients they manage
-  if (!manager && filters.length) filters.push({ ownerId: u.id });
+  // an agent's views and filters are on the clients they manage
+  if (!manager) filters.push({ ownerId: u.id });
   const scope = leadScope(u);
   let where: Prisma.LeadWhereInput;
   if (q) {
@@ -123,5 +151,5 @@ export function leadsQuery(u: CurrentUser, sp: Params) {
     const digits = q.replace(/\D/g, "").replace(/^0/, "");
     where = { AND: [scope, { OR: [{ name: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : [])] }] };
   } else where = { AND: [scope, view.where(u), ...filters] };
-  return { manager, viewKeys, view, q, filters, scope, where };
+  return { manager, viewKeys, view, q, filters, scope, where, orderBy: leadOrder(sp.sort, view, !!q) };
 }
