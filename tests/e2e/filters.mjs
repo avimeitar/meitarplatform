@@ -808,6 +808,7 @@ try {
   same("bulk: and one undo takes it off all of them", await count(`"Activity" WHERE kind = 'note' AND text = 'הערה לכל הסינון'`), 0);
 
   // the archive, for an administrator
+  const archivedBefore = await count(`"ArchiveRecord" r JOIN "ArchiveBatch" b ON b.id = r."batchId" WHERE b.what = 'selected' AND r.kind = 'lead' AND r."originalId" LIKE 'fx-bulk-%'`);
   await a.goto(bulkPage);
   await settle(a);
   await a.check('td.c-cb input[type=checkbox] >> nth=0');
@@ -815,7 +816,7 @@ try {
   await a.waitForSelector("aside.drawer");
   await bulkSubmit();
   same("bulk: one client moved to the archive", await B("true"), 2);
-  same("bulk: it is in the archive", await count(`"ArchiveRecord" r JOIN "ArchiveBatch" b ON b.id = r."batchId" WHERE b.what = 'selected' AND r.kind = 'lead' AND r."originalId" LIKE 'fx-bulk-%'`), 1);
+  same("bulk: it is in the archive", (await count(`"ArchiveRecord" r JOIN "ArchiveBatch" b ON b.id = r."batchId" WHERE b.what = 'selected' AND r.kind = 'lead' AND r."originalId" LIKE 'fx-bulk-%'`)) - archivedBefore, 1);
 
   // the agent's list has no choosing at all
   await g.goto(`${BASE}/leads`);
