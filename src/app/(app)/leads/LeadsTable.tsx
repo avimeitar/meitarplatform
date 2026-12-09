@@ -9,7 +9,7 @@ import { Due, Owner, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, type SheetLead } from "@/components/crm/Sheets";
 import { BulkBar, type BulkLists } from "./BulkBar";
 
-export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; email: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean };
+export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean };
 
 /** For each column that sorts: where a click on its name leads, and the order it shows now (if any). */
 export type ColumnSorts = Record<string, { href: string; on: "asc" | "desc" | null; next: string }>;
@@ -67,9 +67,6 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
               <SortTh col="created" sorts={sorts}>
                 נוצר
               </SortTh>
-              <SortTh col="email" sorts={sorts}>
-                אימייל
-              </SortTh>
               <SortTh col="source" sorts={sorts}>
                 מקור הגעה
               </SortTh>
@@ -118,7 +115,6 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
                     {r.created}
                   </time>
                 </td>
-                <td className="c-email">{r.email ? <span className="ltr">{r.email}</span> : null}</td>
                 <td className="c-src">{r.source}</td>
                 <td className="c-proj">{r.projectName}</td>
                 <td className="c-status">
@@ -141,7 +137,7 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
             ))}
             {!rows.length && (
               <tr>
-                <td colSpan={11} className="empty" style={{ textAlign: "center" }}>
+                <td colSpan={10} className="empty" style={{ textAlign: "center" }}>
                   {query ? (
                     <>
                       לא מצאנו לקוח עם ״{query}״.

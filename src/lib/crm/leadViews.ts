@@ -70,7 +70,6 @@ export const COLUMN_SORTS: Record<string, { first: string; second: string }> = {
   name: { first: "name", second: "name_desc" },
   phone: { first: "phone", second: "phone_desc" },
   created: { first: "new", second: "old" },
-  email: { first: "email", second: "email_desc" },
   source: { first: "source", second: "source_desc" },
   project: { first: "project", second: "project_desc" },
   status: { first: "status", second: "status_desc" },

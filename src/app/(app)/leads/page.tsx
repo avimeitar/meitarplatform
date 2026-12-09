@@ -164,7 +164,6 @@ export default async function LeadsPage({
     name: l.name,
     phone: formatPhone(l.phone),
     phoneRaw: l.phone,
-    email: l.email ?? "",
     source: l.source,
     projectName: l.project?.name ?? "",
     status: l.status,
@@ -570,6 +569,7 @@ export default async function LeadsPage({
               canEdit: can(u, "leads.edit"),
               canAssign: can(u, "leads.assign"),
               canArchive: can(u, "archive.manage"),
+              canMessage: can(u, "leads.bulk_message"),
               canBroadcast: can(u, "whatsapp.send"),
             }}
             total={total}

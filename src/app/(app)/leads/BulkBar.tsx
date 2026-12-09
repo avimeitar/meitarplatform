@@ -23,6 +23,8 @@ export type BulkLists = {
   canEdit: boolean;
   canAssign: boolean;
   canArchive: boolean;
+  /** WhatsApp to many clients at once from the person's own WhatsApp: only the system administrators. Everyone else sends to one client at a time. */
+  canMessage: boolean;
   /** May send broadcasts from the business number. */
   canBroadcast: boolean;
 };
@@ -64,7 +66,7 @@ export function BulkBar({ rows, sel, clear, total, filter, lists }: { rows: Lead
     ...(lists.canEdit ? (["status"] as Kind[]) : []),
     ...(lists.canAssign ? (["owner"] as Kind[]) : []),
     ...(lists.canEdit ? (["project", "source", "next", "note", "campaign", "consent"] as Kind[]) : []),
-    ...(!everything || lists.canBroadcast ? (["wa"] as Kind[]) : []),
+    ...((!everything && lists.canMessage) || lists.canBroadcast ? (["wa"] as Kind[]) : []),
     ...(lists.canArchive ? (["archive"] as Kind[]) : []),
   ];
   const open = (k: Kind) =>
@@ -72,7 +74,7 @@ export function BulkBar({ rows, sel, clear, total, filter, lists }: { rows: Lead
       title: `${TITLES[k]}: ${count === 1 ? "לקוח אחד" : `${count.toLocaleString("he-IL")} לקוחות`}`,
       content:
         k === "wa" ? (
-          <WaWays rows={everything ? [] : chosen} count={count} target={target} canBroadcast={lists.canBroadcast} onDone={done} />
+          <WaWays rows={everything ? [] : chosen} count={count} target={target} canBroadcast={lists.canBroadcast} canPhone={lists.canMessage} onDone={done} />
         ) : (
           <BulkSheet kind={k} count={count} target={target} lists={lists} onDone={done} />
         ),
@@ -349,14 +351,15 @@ const clients = (n: number, one: string, many: string) => (n === 1 ? `לקוח �
 
 /**
  * WhatsApp to the chosen clients, two ways: a broadcast from the business number, which opens as a draft (there the
- * template, the time and who is left out are chosen and checked), or one by one from the person's own WhatsApp.
+ * template, the time and who is left out are chosen and checked), or one by one from the person's own WhatsApp
+ * (only the system administrators).
  */
-function WaWays({ rows, count, target, canBroadcast, onDone }: { rows: LeadRow[]; count: number; target: Target; canBroadcast: boolean; onDone: () => void }) {
+function WaWays({ rows, count, target, canBroadcast, canPhone, onDone }: { rows: LeadRow[]; count: number; target: Target; canBroadcast: boolean; canPhone: boolean; onDone: () => void }) {
   const drawer = useDrawer();
   const router = useRouter();
   const runner = useRunner();
   const onScreen = rows.length > 0 && rows.length === count;
-  const phoneOk = onScreen && count <= PHONE_MAX;
+  const phoneOk = canPhone && onScreen && count <= PHONE_MAX;
   const [way, setWay] = useState<"choose" | "phone">(!canBroadcast && phoneOk ? "phone" : "choose");
   const [busy, setBusy] = useState(false);
   if (way === "phone") return <BulkWa rows={rows} />;
@@ -386,21 +389,23 @@ function WaWays({ rows, count, target, canBroadcast, onDone }: { rows: LeadRow[]
             </span>
           </button>
         )}
-        <button type="button" className="opt" disabled={!phoneOk || busy} onClick={() => setWay("phone")}>
-          <span className="oi">
-            <Icon name="wa" />
-          </span>
-          <span>
-            <b>מהוואטסאפ שלי, אחד אחד</b>
-            <small>
-              {phoneOk
-                ? "ההודעה נפתחת בוואטסאפ שלך לכל לקוח בתורו, ושם לוחצים ״שליחה״."
-                : !onScreen
-                  ? "מהוואטסאפ שלך שולחים רק ללקוחות שעל המסך."
-                  : `מהוואטסאפ שלך שולחים עד ${PHONE_MAX} לקוחות בכל פעם, כדי שוואטסאפ לא יחסום את המספר.`}
-            </small>
-          </span>
-        </button>
+        {canPhone && (
+          <button type="button" className="opt" disabled={!phoneOk || busy} onClick={() => setWay("phone")}>
+            <span className="oi">
+              <Icon name="wa" />
+            </span>
+            <span>
+              <b>מהוואטסאפ שלי, אחד אחד</b>
+              <small>
+                {phoneOk
+                  ? "ההודעה נפתחת בוואטסאפ שלך לכל לקוח בתורו, ושם לוחצים ״שליחה״."
+                  : !onScreen
+                    ? "מהוואטסאפ שלך שולחים רק ללקוחות שעל המסך."
+                    : `מהוואטסאפ שלך שולחים עד ${PHONE_MAX} לקוחות בכל פעם, כדי שוואטסאפ לא יחסום את המספר.`}
+              </small>
+            </span>
+          </button>
+        )}
       </div>
       {canBroadcast && (optedOut > 0 || noConsent > 0) && (
         <p className="muted">

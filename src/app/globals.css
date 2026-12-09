@@ -785,6 +785,11 @@ textarea:focus,.fld input:focus,.fld select:focus{outline:0;border-color:var(--b
 .btn.danger-text{color:var(--red);margin-inline-end:auto}
 .bigbtn{text-decoration:none}
 .perm th button.link{font-weight:600;color:var(--navy)}
+.perm-tg{min-width:52px;padding:4px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink-3);font:inherit;cursor:pointer}
+.perm-tg.on{border-color:#BFE5CC;background:#F1FAF4;color:var(--wa);font-weight:600}
+.perm-tg:hover:not(:disabled){border-color:var(--blue-ink);box-shadow:0 0 0 2px var(--blue-50)}
+.perm-tg:disabled{cursor:wait;opacity:.6}
+.perm-admin{display:block;font-size:var(--fs-1);color:#8A5300}
 .perm th small{display:block;font-weight:400}
 .data tr.grp td{background:#F6F8FC;color:var(--navy);font-weight:600;font-size:var(--fs-1)}
 .perm-group{border:0;margin:6px 0 0;padding:0}
