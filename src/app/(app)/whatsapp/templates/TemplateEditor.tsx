@@ -2,60 +2,18 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState } from "react";
 import { deleteTemplateAction, saveTemplateAction } from "@/app/actions/whatsapp";
 import { Icon } from "@/components/Icon";
 import { useToast } from "@/components/ui/Overlays";
-import { BUTTON_LABEL, checkTemplate, fieldsOf, leadField, LIMITS, metaBody, orderButtons, type ButtonKind, type TplButton, type TplContent } from "@/lib/whatsapp/templates";
+import { BUTTON_LABEL, checkTemplate, fieldsOf, leadField, LIMITS, metaBody, type ButtonKind, type TplButton, type TplContent } from "@/lib/whatsapp/templates";
+import { PhonePreview } from "../Phone";
 import { TplStatus } from "../ui";
 
 export type EditorTemplate = TplContent & { id: string | null; status: string; reason: string | null };
 
 const FIELD_BUTTONS = ["לקוח", "מנהל הלקוח", "פרויקט", "נציג"];
 const AD = "פרסומת: ";
-
-/** The phone's view of the message: fields show their example, marked. */
-function Preview({ t }: { t: TplContent }) {
-  const parts: ReactNode[] = [];
-  let last = 0;
-  const re = /\{([^{}\n]{1,30})\}/g;
-  for (const m of t.body.matchAll(re)) {
-    parts.push(t.body.slice(last, m.index));
-    const k = m[1].trim();
-    parts.push(<mark key={`${m.index}`}>{t.examples[k] || leadField(k)?.example || k}</mark>);
-    last = (m.index ?? 0) + m[0].length;
-  }
-  parts.push(t.body.slice(last));
-  return (
-    <div className="wa-phone">
-      <div className="scr">
-        <div className="bar">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/mark-blue.webp" alt="" />
-          <div>
-            <b>מיתר נדל״ן והשקעות</b>
-            <small>חשבון עסקי</small>
-          </div>
-        </div>
-        <div className="pmsgs">
-          <div className="pbub">
-            {t.headerKind === "text" && t.header && <span className="ph-h">{t.header}</span>}
-            {parts}
-            {t.footer && <span className="ph-f">{t.footer}</span>}
-            <time>10:00</time>
-          </div>
-          {orderButtons(t.buttons).map((b, i) => (
-            <span key={i} className="pbtn">
-              {b.kind === "url" && <Icon name="link" />}
-              {b.kind === "phone" && <Icon name="phone" />}
-              {b.text || BUTTON_LABEL[b.kind]}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export function TemplateEditor({ initial, canEdit }: { initial: EditorTemplate; canEdit: boolean }) {
   const router = useRouter();
@@ -304,7 +262,7 @@ export function TemplateEditor({ initial, canEdit }: { initial: EditorTemplate; 
           )}
         </fieldset>
         <div>
-          <Preview t={t} />
+          <PhonePreview t={t} value={(k) => t.examples[k] || leadField(k)?.example || k} />
           <p className="wa-phone-cap">כך הלקוח יראה את ההודעה</p>
         </div>
       </div>

@@ -6,7 +6,7 @@ import { run, type ActionResult } from "@/lib/action";
 import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { leadScope } from "@/lib/crm/views";
-import { normalizePhone, waDigits } from "@/lib/phone";
+import { formatPhone, normalizePhone, waDigits } from "@/lib/phone";
 import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
 import { apiSendTemplate, WaApiError } from "@/lib/whatsapp/api";
 import {
@@ -16,19 +16,14 @@ import {
   cleanFill,
   confirmBroadcast,
   createDraft,
-  dailyLimit,
-  draftProblems,
   pauseBroadcast,
-  phoneState,
-  planAudience,
+  planView,
   refreshPhone,
   resumeBroadcast,
-  samples,
   saveDraft,
   testSend,
   unconfirm,
-  usedToday,
-  type Excluded,
+  type PlanView,
 } from "@/lib/whatsapp/broadcast";
 import { chatFor, markChatRead, requireConfig, sendChatTemplate, sendChatText } from "@/lib/whatsapp/chat";
 import { waConfig } from "@/lib/whatsapp/config";
@@ -36,7 +31,7 @@ import { waErrorInfo } from "@/lib/whatsapp/errors";
 import { fakeIncoming } from "@/lib/whatsapp/inbound";
 import { deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
 import { clearOptOut, setConsent, setOptOut } from "@/lib/whatsapp/optout";
-import { cleanRules, getRules, saveRules } from "@/lib/whatsapp/rules";
+import { cleanRules, saveRules } from "@/lib/whatsapp/rules";
 
 const by = (u: CurrentUser) => ({ id: u.id, name: u.name });
 const id = z.string().trim().min(5).max(40);
@@ -163,44 +158,7 @@ export async function syncTemplatesAction(): Promise<ActionResult> {
 
 // ---------------------------------------------------------------- broadcasts
 
-export type PlanView = {
-  status: string;
-  total: number;
-  send: number;
-  over: boolean;
-  excluded: Excluded;
-  noOwner: number;
-  noProject: number;
-  noMeeting: number;
-  limit: number;
-  room: number;
-  samples: { name: string; text: string; missing: string[] }[];
-  problems: string[];
-};
-
-async function planView(u: CurrentUser, broadcastId: string): Promise<PlanView> {
-  const b = await prisma.broadcast.findUnique({ where: { id: broadcastId }, include: { template: true } });
-  if (!b) throw new ActionError("הדיוור לא נמצא");
-  const rules = await getRules();
-  const plan = await planAudience(u, { audience: b.audience, skipRecent: b.skipRecent, marketing: b.template?.category === "MARKETING" }, rules);
-  const fill = cleanFill(b.fill);
-  const limit = dailyLimit(await phoneState());
-  const room = Math.max(0, limit - (await usedToday()));
-  return {
-    status: b.status,
-    total: plan.total,
-    send: plan.ids.length,
-    over: plan.over,
-    excluded: plan.excluded,
-    noOwner: plan.noOwner,
-    noProject: plan.noProject,
-    noMeeting: plan.noMeeting,
-    limit,
-    room,
-    samples: b.template ? await samples(plan.ids, b.template, fill, u.name) : [],
-    problems: draftProblems({ templateId: b.templateId, sendAt: b.sendAt, fill }, b.template, plan.ids.length),
-  };
-}
+export type { PlanView } from "@/lib/whatsapp/broadcast";
 
 /** A new draft, for the clients chosen on the clients list (or all of its filter). */
 export async function newBroadcastAction(audience: unknown, name?: string): Promise<ActionResult<{ id: string }>> {
@@ -260,7 +218,7 @@ export async function confirmBroadcastAction(broadcastId: string): Promise<Actio
     const r = await confirmBroadcast(u, id.parse(broadcastId));
     const b = await prisma.broadcast.findUnique({ where: { id: broadcastId }, select: { name: true } });
     await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.broadcast_confirm", targetType: "broadcast", targetId: broadcastId, targetName: b?.name ?? null, meta: { recipients: r.count }, ip: await requestIp() });
-    refresh();
+    // no refresh here: the screen shows the seconds left to cancel, and opens the report by itself
     return { data: { count: r.count, sendAt: r.sendAt.toISOString(), cancelMs: CANCEL_MS } };
   });
 }
@@ -327,6 +285,30 @@ export async function copyBroadcastAction(broadcastId: string, who: "all" | "unr
       data: { name: `${b.name}${who === "unread" ? " — למי שלא קרא" : who === "failed" ? " — שליחה חוזרת" : " (עותק)"}`.slice(0, 80), templateId: b.templateId, audience: audience as never, skipRecent: who === "all" ? b.skipRecent : false, fill: b.fill as never, createdById: u.id },
     });
     return { data: { id: copy.id } };
+  });
+}
+
+/** Clients to add by hand to a broadcast: by name or phone, among the clients this person may see. */
+export async function findBroadcastLeadsAction(q: string): Promise<ActionResult<{ id: string; name: string; phone: string; note: string }[]>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const text = String(q ?? "").trim().slice(0, 60);
+    if (text.length < 2) return { data: [] };
+    const digits = text.replace(/\D/g, "").replace(/^0/, "");
+    const rows = await prisma.lead.findMany({
+      where: { AND: [leadScope(u), { OR: [{ name: { contains: text, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : [])] }] },
+      orderBy: { lastActivityAt: "desc" },
+      take: 8,
+      select: { id: true, name: true, phone: true, consent: true, optOutAt: true, project: { select: { name: true } } },
+    });
+    return {
+      data: rows.map((l) => ({
+        id: l.id,
+        name: l.name,
+        phone: formatPhone(l.phone),
+        note: l.optOutAt ? "ביקש הסרה מדיוורים" : !l.consent ? "בלי אישור דיוור" : (l.project?.name ?? ""),
+      })),
+    };
   });
 }
 

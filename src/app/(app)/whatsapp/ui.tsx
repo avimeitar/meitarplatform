@@ -92,3 +92,41 @@ export function untilText(end: Date, now = new Date()): string {
 
 export const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "");
 export const fmt = (n: number) => n.toLocaleString("en-US");
+
+/** "היום, 10:30", "מחר, 10:00", "אתמול, 09:15", "יום חמישי 10.12, 10:00". */
+export function whenText(d: Date, now = new Date()): string {
+  const days = Math.round((day(d) - day(now)) / 86_400_000);
+  const t = fT(d);
+  if (days === 0) return `היום, ${t}`;
+  if (days === 1) return `מחר, ${t}`;
+  if (days === -1) return `אתמול, ${t}`;
+  return `יום ${WD[d.getDay()]} ${fD(d)}, ${t}`;
+}
+
+/** Where a broadcast stands. */
+export function BcStatus({ status, live }: { status: string; live?: boolean }) {
+  if (status === "SENDING")
+    return (
+      <span className={"wa-st" + (live === false ? " wait" : " live")}>
+        <Icon name={live === false ? "clock" : "send"} />
+        {live === false ? "ממתין" : "בשליחה"}
+      </span>
+    );
+  if (status === "SCHEDULED")
+    return (
+      <span className="wa-st wait">
+        <Icon name="clock" />
+        מתוזמן
+      </span>
+    );
+  if (status === "PAUSED")
+    return (
+      <span className="wa-st bad">
+        <Icon name="alert" />
+        נעצר
+      </span>
+    );
+  if (status === "DONE") return <span className="wa-st ok">הסתיים</span>;
+  if (status === "CANCELED") return <span className="wa-st">בוטל</span>;
+  return <span className="wa-st">טיוטה</span>;
+}

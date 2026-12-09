@@ -14,8 +14,8 @@ import { chatFor, previewOf, requireConfig } from "./chat";
 import { waErrorInfo } from "./errors";
 import { PHONE_KEY } from "./inbound";
 import { setOptOut } from "./optout";
-import { getRules, inHours, type WaRules } from "./rules";
-import { fieldsOf, fillBody, isLeadField, leadValues, orderButtons, parseButtons, resolveParams, sendComponents, type Fill } from "./templates";
+import { getRules, inHours, nextOpening, type WaRules } from "./rules";
+import { cleanParam, fieldsOf, fillBody, isLeadField, leadField, leadValues, orderButtons, parseButtons, resolveParams, sendComponents, type Fill } from "./templates";
 
 export const MAX_RECIPIENTS = 10_000;
 /** After confirming, this long to change one's mind before anything goes out. */
@@ -53,7 +53,7 @@ export async function audienceLeadIds(u: CurrentUser, a: Audience): Promise<stri
 export const reachable = (phone: string) => !phone.startsWith("+972") || /^\+972[57]/.test(phone);
 
 export type Excluded = { optout: number; consent: number; bad: number; recent: number };
-export type Plan = { total: number; ids: string[]; excluded: Excluded; noOwner: number; noProject: number; noMeeting: number; over: boolean };
+export type Plan = { total: number; ids: string[]; excluded: Excluded; over: boolean };
 
 /**
  * Who will get it, and who is left out and why, each client counted once, in this order: asked to be removed, no
@@ -62,8 +62,8 @@ export type Plan = { total: number; ids: string[]; excluded: Excluded; noOwner: 
  */
 export async function planAudience(u: CurrentUser, b: { audience: unknown; skipRecent: boolean; marketing: boolean }, rules: WaRules, now = new Date()): Promise<Plan> {
   const all = await audienceLeadIds(u, cleanAudience(b.audience));
-  if (!all) return { total: MAX_RECIPIENTS + 1, ids: [], excluded: { optout: 0, consent: 0, bad: 0, recent: 0 }, noOwner: 0, noProject: 0, noMeeting: 0, over: true };
-  const leads = await prisma.lead.findMany({ where: { id: { in: all } }, select: { id: true, phone: true, consent: true, optOutAt: true, ownerId: true, projectId: true }, orderBy: { createdAt: "asc" } });
+  if (!all) return { total: MAX_RECIPIENTS + 1, ids: [], excluded: { optout: 0, consent: 0, bad: 0, recent: 0 }, over: true };
+  const leads = await prisma.lead.findMany({ where: { id: { in: all } }, select: { id: true, phone: true, consent: true, optOutAt: true }, orderBy: { createdAt: "asc" } });
   const failedNumbers = new Set(
     (
       await prisma.broadcastRecipient.findMany({ where: { leadId: { in: all }, errorCode: 131026 }, select: { leadId: true, phone: true } })
@@ -73,25 +73,16 @@ export async function planAudience(u: CurrentUser, b: { audience: unknown; skipR
     b.skipRecent && rules.gapDays > 0
       ? new Set((await prisma.broadcastRecipient.findMany({ where: { leadId: { in: all }, sentAt: { gte: new Date(now.getTime() - rules.gapDays * 86_400_000) } }, select: { leadId: true } })).map((r) => r.leadId))
       : new Set<string>();
-  const withMeeting = new Set((await prisma.meeting.findMany({ where: { leadId: { in: all }, status: "set", startAt: { gte: now } }, select: { leadId: true } })).map((m) => m.leadId));
   const excluded: Excluded = { optout: 0, consent: 0, bad: 0, recent: 0 };
   const ids: string[] = [];
-  let noOwner = 0;
-  let noProject = 0;
-  let noMeeting = 0;
   for (const l of leads) {
     if (l.optOutAt) excluded.optout++;
     else if (b.marketing && !l.consent) excluded.consent++;
     else if (!reachable(l.phone) || failedNumbers.has(`${l.id}:${l.phone}`)) excluded.bad++;
     else if (recent.has(l.id)) excluded.recent++;
-    else {
-      ids.push(l.id);
-      if (!l.ownerId) noOwner++;
-      if (!l.projectId) noProject++;
-      if (!withMeeting.has(l.id)) noMeeting++;
-    }
+    else ids.push(l.id);
   }
-  return { total: leads.length, ids, excluded, noOwner, noProject, noMeeting, over: false };
+  return { total: leads.length, ids, excluded, over: false };
 }
 
 // ---------------------------------------------------------------- the daily limit
@@ -269,7 +260,7 @@ export async function samples(ids: string[], t: { body: string }, fill: Fill, se
   const meetings = await meetingsOf(leads.map((l) => l.id), now);
   return leads.map((l) => {
     const r = paramsFor(t.body, l, sender, meetings.get(l.id) ?? null, fill);
-    return { name: l.name, text: fillBody(t.body, r.values), values: r.values, missing: r.missing };
+    return { name: l.name, values: r.values, missing: r.missing };
   });
 }
 
@@ -295,6 +286,76 @@ export async function testSend(u: CurrentUser, id: string, phone: string): Promi
   const text = fillBody(b.template.body, r.values);
   await prisma.waMessage.create({ data: { chatId: chat.id, direction: "out", waId, kind: "template", text, header: b.template.header, footer: b.template.footer, buttons: orderButtons(buttons).map((x) => x.text), templateId: b.template.id, status: "SENT", userId: u.id } });
   await prisma.waChat.update({ where: { id: chat.id }, data: { lastAt: new Date(), preview: previewOf("template", text) } });
+}
+
+// ---------------------------------------------------------------- what the draft screen shows
+
+/** A field of the system's that some clients have no value for: how many, and what they see instead (null: they are left out). */
+export type Gap = { field: string; count: number; instead: string | null };
+export type PlanView = {
+  status: string;
+  total: number;
+  send: number;
+  over: boolean;
+  excluded: Excluded;
+  gaps: Gap[];
+  /** Clients who won't get it because a field has nothing to show. */
+  skip: number;
+  limit: number;
+  room: number;
+  /** When it would start going out: the time chosen, moved to the next sending hours when it falls outside them. */
+  startAt: string;
+  samples: { name: string; values: Record<string, string>; missing: string[] }[];
+  problems: string[];
+};
+
+export async function planView(u: CurrentUser, id: string, now = new Date()): Promise<PlanView> {
+  const b = await prisma.broadcast.findUnique({ where: { id }, include: { template: true } });
+  if (!b) throw new WaUserError("הדיוור לא נמצא");
+  const rules = await getRules();
+  const plan = await planAudience(u, { audience: b.audience, skipRecent: b.skipRecent, marketing: b.template?.category === "MARKETING" }, rules, now);
+  const fill = cleanFill(b.fill);
+  const limit = dailyLimit(await phoneState());
+  const room = Math.max(0, limit - (await usedToday(now)));
+  const gaps: Gap[] = [];
+  let skip = 0;
+  const t = b.template;
+  // the system's fields each client fills in by themselves; the sender is whoever confirms, so never missing
+  const own = t ? fieldsOf(t.body).filter((f) => isLeadField(f) && f !== "נציג" && fill[f]?.from !== "fixed") : [];
+  if (t && own.length && plan.ids.length) {
+    const leads = await prisma.lead.findMany({ where: { id: { in: plan.ids } }, select: { id: true, name: true, owner: { select: { name: true } }, project: { select: { name: true } } } });
+    const meetings = await meetingsOf(plan.ids, now);
+    const counts = new Map<string, number>();
+    for (const l of leads) {
+      const v = leadValues({ name: l.name, owner: l.owner?.name, project: l.project?.name, sender: u.name, meetingAt: meetings.get(l.id) ?? null });
+      let left = false;
+      for (const f of own) {
+        if (cleanParam(v[f as keyof typeof v])) continue;
+        counts.set(f, (counts.get(f) ?? 0) + 1);
+        if (!cleanParam(fill[f]?.fallback ?? leadField(f)?.fallback ?? "")) left = true;
+      }
+      if (left) skip++;
+    }
+    for (const f of own) {
+      const count = counts.get(f) ?? 0;
+      if (count) gaps.push({ field: f, count, instead: cleanParam(fill[f]?.fallback ?? leadField(f)?.fallback ?? "") || null });
+    }
+  }
+  const at = b.sendAt && b.sendAt > now ? b.sendAt : now;
+  return {
+    status: b.status,
+    total: plan.total,
+    send: plan.ids.length,
+    over: plan.over,
+    excluded: plan.excluded,
+    gaps,
+    skip,
+    limit,
+    room,
+    startAt: nextOpening(rules, at).toISOString(),
+    samples: t ? await samples(plan.ids, t, fill, u.name, now) : [],
+    problems: draftProblems({ templateId: b.templateId, sendAt: b.sendAt, fill }, t, plan.ids.length - skip, now),
+  };
 }
 
 // ---------------------------------------------------------------- the sender, in the background
@@ -439,8 +500,8 @@ export async function countsOf(ids: string[]): Promise<Map<string, Counts>> {
       COUNT(*)::bigint AS total,
       COUNT(*) FILTER (WHERE status IN ('QUEUED','SENDING'))::bigint AS queued,
       COUNT(*) FILTER (WHERE "sentAt" IS NOT NULL)::bigint AS sent,
-      COUNT(*) FILTER (WHERE status IN ('DELIVERED','READ'))::bigint AS delivered,
-      COUNT(*) FILTER (WHERE status = 'READ')::bigint AS read,
+      COUNT(*) FILTER (WHERE status IN ('DELIVERED','READ') OR "repliedAt" IS NOT NULL)::bigint AS delivered,
+      COUNT(*) FILTER (WHERE status = 'READ' OR "repliedAt" IS NOT NULL)::bigint AS read,
       COUNT(*) FILTER (WHERE "repliedAt" IS NOT NULL)::bigint AS replied,
       COUNT(*) FILTER (WHERE "optedOutAt" IS NOT NULL)::bigint AS optedout,
       COUNT(*) FILTER (WHERE status = 'FAILED')::bigint AS failed,

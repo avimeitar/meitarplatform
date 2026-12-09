@@ -19,7 +19,7 @@ export function cleanParams(raw: unknown): ViewParams {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   for (const k of VIEW_KEYS) {
     const v = r[k];
-    if (typeof v === "string" && v.trim() && v.length <= 120) out[k] = v.trim();
+    if (typeof v === "string" && v.trim() && v.length <= 400) out[k] = v.trim();
   }
   return out;
 }

@@ -87,6 +87,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "whatsapp.broadcast_cancel": "ביטול דיוור וואטסאפ",
   "whatsapp.rules": "שינוי כללי הדיוורים בוואטסאפ",
   "whatsapp.optout": "סימון או ביטול הסרה מדיוורים",
+  "whatsapp.broadcast_export": "ייצוא דוח דיוור לאקסל",
 };
 
 export function maskPhone(p: string | null | undefined): string {

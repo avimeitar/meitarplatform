@@ -42,7 +42,7 @@ export async function bulkLeadIds(u: CurrentUser, target: BulkTarget): Promise<s
     const sp: Record<string, string> = {};
     for (const k of [...VIEW_KEYS, "q"]) {
       const v = target.filter[k];
-      if (typeof v === "string" && v.trim() && v.length <= 120) sp[k] = v.trim();
+      if (typeof v === "string" && v.trim() && v.length <= 400) sp[k] = v.trim();
     }
     where = leadsQuery(u, sp).where;
   }
