@@ -10,7 +10,7 @@
 import type { Tx } from "./db";
 import type { LeadStatus } from "./crm/constants";
 import { junkReasons } from "./lists";
-import type { Recorder } from "./undo";
+import { SEND_HOLD_MS, type Recorder } from "./undo";
 
 export const STAGES = ["lead", "process", "noans", "meet", "held", "follow", "won", "lost", "junk"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -85,8 +85,8 @@ export function stagesFor(stage: Stage, baseline: string | null = null): Stage[]
 
 /** Meta takes events up to 7 days old; an hour is kept in hand for the queue. */
 export const MAX_AGE_MS = 7 * 86_400_000 - 3600_000;
-/** Longer than the two minutes in which a change can be undone. */
-export const HOLD_MS = 150_000;
+/** Longer than the two minutes in which a change can be undone (withUndo starts it again when the change is saved). */
+export const HOLD_MS = SEND_HOLD_MS;
 /** Clients whose Facebook lead is older than this are not reported any more. */
 export const LEAD_WINDOW_MS = 180 * 86_400_000;
 

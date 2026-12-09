@@ -162,7 +162,7 @@ try {
 
   // the summary, and building it on Facebook
   await p.waitForSelector('.cp-step h2:has-text("סיכום")');
-  ok("the summary says what will be built", (await p.locator(".cp-summary").textContent()).includes("רעננה (+10 ק״מ)"));
+  ok("the summary says what will be built", (await p.locator(".cp-summary").textContent()).includes("רעננה (+17 ק״מ)"));
   await p.click('.cp-wfoot button:has-text("בניית הקמפיין")');
   await p.waitForURL(new RegExp(`/campaigns/${camp.id}`), { timeout: 60000 });
   await p.waitForSelector(".cp-ready", { timeout: 20000 });

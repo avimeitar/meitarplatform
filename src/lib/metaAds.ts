@@ -466,8 +466,12 @@ export async function buildCampaign(w: Wizard, by: { id: string; name: string },
         await tx.metaForm.upsert({ where: { id: formId as string }, create: { id: formId as string, pageId: page.id, name: formName || `טופס ${formId}`, projectId: project.id }, update: {} });
         await tx.metaForm.updateMany({ where: { id: formId as string, projectId: null }, data: { projectId: project.id } });
       }
-      await tx.metaCampaign.create({
-        data: {
+      // what only the system knows about the campaign. The hourly sync may have found the campaign (and its ads)
+      // on Meta while it was being built: then these are added to what it saved
+      const own = { projectId: project.id, builtById: by.id, adsetId, formId, pageId: page.id, goal: w.budget.goal };
+      await tx.metaCampaign.upsert({
+        where: { id: campaignId as string },
+        create: {
           id: campaignId as string,
           accountId: account.id,
           name: w.name,
@@ -475,32 +479,33 @@ export async function buildCampaign(w: Wizard, by: { id: string; name: string },
           status: "PAUSED",
           effective: "PAUSED",
           dailyBudget: toMinor(w.budget.daily, account.currency),
-          projectId: project.id,
-          builtById: by.id,
-          adsetId,
-          formId,
-          pageId: page.id,
-          goal: w.budget.goal,
           startAt: w.budget.start ? new Date(w.budget.start) : null,
           endAt: w.budget.end ? new Date(w.budget.end) : null,
           metaCreatedAt: now,
           syncedAt: now,
-          ads: {
-            create: made.map((m) => ({
-              id: m.id,
-              adsetId,
-              name: m.name,
-              status: "ACTIVE",
-              effective: "CAMPAIGN_PAUSED",
-              creativeId: m.creativeId,
-              thumb: m.ad.media.kind === "image" ? (m.ad.media.url ?? null) : (m.ad.media.thumb ?? null),
-              body: m.ad.text,
-              title: m.ad.title,
-              syncedAt: now,
-            })),
-          },
+          ...own,
         },
+        update: own,
       });
+      for (const m of made) {
+        await tx.metaAd.upsert({
+          where: { id: m.id },
+          create: {
+            id: m.id,
+            campaignId: campaignId as string,
+            adsetId,
+            name: m.name,
+            status: "ACTIVE",
+            effective: "CAMPAIGN_PAUSED",
+            creativeId: m.creativeId,
+            thumb: m.ad.media.kind === "image" ? (m.ad.media.url ?? null) : (m.ad.media.thumb ?? null),
+            body: m.ad.text,
+            title: m.ad.title,
+            syncedAt: now,
+          },
+          update: {},
+        });
+      }
     });
     return { campaignId, warnings };
   } catch (e) {
@@ -614,9 +619,10 @@ export async function syncAccount(c: AdsClient, account: MetaAdAccount, opts: { 
     };
     await prisma.metaCampaign.upsert({ where: { id: k.id }, create: { id: k.id, accountId: account.id, metaCreatedAt: when(k.created_time), ...data }, update: { accountId: account.id, ...data } });
   }
+  // gone from Meta: only what was there before this sync started (a campaign built meanwhile is newer)
   if (camps.complete)
     await prisma.metaCampaign.updateMany({
-      where: { accountId: account.id, id: { notIn: camps.rows.map((k) => k.id) }, status: { notIn: ["ARCHIVED", "DELETED"] } },
+      where: { accountId: account.id, id: { notIn: camps.rows.map((k) => k.id) }, status: { notIn: ["ARCHIVED", "DELETED"] }, OR: [{ syncedAt: null }, { syncedAt: { lt: now } }] },
       data: { status: "ARCHIVED", effective: "ARCHIVED", syncedAt: now },
     });
 
@@ -648,7 +654,7 @@ export async function syncAccount(c: AdsClient, account: MetaAdAccount, opts: { 
   }
   if (ads.complete)
     await prisma.metaAd.updateMany({
-      where: { campaign: { accountId: account.id }, id: { notIn: ads.rows.map((a) => a.id) }, status: { notIn: ["ARCHIVED", "DELETED"] } },
+      where: { campaign: { accountId: account.id }, id: { notIn: ads.rows.map((a) => a.id) }, status: { notIn: ["ARCHIVED", "DELETED"] }, OR: [{ syncedAt: null }, { syncedAt: { lt: now } }] },
       data: { status: "ARCHIVED", effective: "ARCHIVED", syncedAt: now },
     });
 

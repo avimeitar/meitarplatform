@@ -45,7 +45,7 @@ const input = (): Input => ({
     thanksBody: "",
     website: null,
   },
-  audience: { where: { kind: "cities", cities: [{ key: "2456789", name: "רעננה", radius: 10 }] }, ageMin: 30, ageMax: 60, gender: "all", advantage: true, special: "NONE" },
+  audience: { where: { kind: "cities", cities: [{ key: "2456789", name: "רעננה", radius: 17 }] }, ageMin: 30, ageMax: 60, gender: "all", advantage: true, special: "NONE" },
   budget: { daily: 150.5, start: null, end: null, goal: "QUALITY_LEAD" },
   ads: [{ media: { kind: "image", hash: "abcdef0123456789abcdef0123456789", url: null }, text: "4 חדרים ברעננה", title: "מטרו רעננה", description: "" }],
   cta: "SIGN_UP",
@@ -70,6 +70,9 @@ describe("the wizard's choices", () => {
     expect(passes((w) => (w.ads = Array.from({ length: 7 }, () => input().ads[0])))).toBe(false);
     expect(passes((w) => (w.ads[0].media = { kind: "image", hash: "", url: null }))).toBe(false);
     expect(passes((w) => (w.audience.where = { kind: "cities", cities: [] }))).toBe(false);
+    // around a city Meta takes 17 to 80 km
+    expect(passes((w) => (w.audience.where = { kind: "cities", cities: [{ key: "2456789", name: "רעננה", radius: 10 }] }))).toBe(false);
+    expect(passes((w) => (w.audience.where = { kind: "cities", cities: [{ key: "2456789", name: "רעננה", radius: 81 }] }))).toBe(false);
     expect(passes((w) => (w.budget.daily = 0.5))).toBe(false);
     // the end at least an hour after the start
     expect(passes((w) => Object.assign(w.budget, { start: "2027-01-10T10:00:00+02:00", end: "2027-01-10T10:30:00+02:00" }))).toBe(false);
@@ -126,7 +129,7 @@ describe("who sees the ads", () => {
   it("with Advantage+ audience, age is a suggestion and the minimum is at most 25", () => {
     const t = targetingSpec(wizard().audience);
     expect(t).toEqual({
-      geo_locations: { cities: [{ key: "2456789", radius: 10, distance_unit: "kilometer" }] },
+      geo_locations: { cities: [{ key: "2456789", radius: 17, distance_unit: "kilometer" }] },
       age_min: 25,
       age_range: [30, 60],
       targeting_automation: { advantage_audience: 1 },

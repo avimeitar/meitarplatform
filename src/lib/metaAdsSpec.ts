@@ -59,6 +59,9 @@ export const GOAL_LABELS: Record<Goal, string> = {
 export const SPECIAL = ["NONE", "HOUSING", "FINANCIAL_PRODUCTS_SERVICES"] as const;
 export type Special = (typeof SPECIAL)[number];
 export const SPECIAL_LABELS: Record<Special, string> = { NONE: "ללא", HOUSING: "דיור (Housing)", FINANCIAL_PRODUCTS_SERVICES: "מוצרים ושירותים פיננסיים" };
+/** Around a city Meta takes a radius of 17 to 80 km (10 to 50 miles). */
+export const CITY_MIN_RADIUS_KM = 17;
+export const CITY_MAX_RADIUS_KM = 80;
 /** With a special category, a city radius can't be smaller than 15 miles. */
 export const SPECIAL_MIN_RADIUS_KM = 25;
 
@@ -96,7 +99,11 @@ const newForm = z.object({
 });
 export type NewForm = z.infer<typeof newForm>;
 
-const city = z.object({ key: z.string().regex(/^\d{1,20}$/), name: z.string().trim().min(1).max(80), radius: z.number().int().min(1).max(80) });
+const city = z.object({
+  key: z.string().regex(/^\d{1,20}$/),
+  name: z.string().trim().min(1).max(80),
+  radius: z.number().int().min(CITY_MIN_RADIUS_KM, `הרדיוס סביב עיר הוא לפחות ${CITY_MIN_RADIUS_KM} ק״מ`).max(CITY_MAX_RADIUS_KM, `הרדיוס סביב עיר הוא עד ${CITY_MAX_RADIUS_KM} ק״מ`),
+});
 
 export const wizardSchema = z
   .object({

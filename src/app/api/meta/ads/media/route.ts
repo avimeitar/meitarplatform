@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+/** The largest request: a video at its largest, and the rest of the form. */
+const LIMIT = MAX_VIDEO + 1024 * 1024;
+const TOO_LARGE = "הקובץ גדול מדי (עד 200MB לסרטון)";
 
 export async function POST(req: Request) {
   // only from the system's own screens
@@ -18,11 +21,24 @@ export async function POST(req: Request) {
   if (!u) return json({ ok: false, error: "צריך להיכנס מחדש למערכת" }, 401);
   if (!can(u, "campaigns.manage")) return json({ ok: false, error: "אין לך הרשאה לפעולה הזו" }, 403);
   const size = Number(req.headers.get("content-length") ?? 0);
-  if (size > MAX_VIDEO + 1024 * 1024) return json({ ok: false, error: "הקובץ גדול מדי (עד 200MB לסרטון)" }, 413);
+  if (size > LIMIT) return json({ ok: false, error: TOO_LARGE }, 413);
+  if (!req.body) return json({ ok: false, error: "לא נבחר קובץ" }, 400);
+  // read up to the limit even when the request doesn't say its size (or says it wrongly)
+  let read = 0;
+  const capped = req.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, ctl) {
+        read += chunk.byteLength;
+        if (read > LIMIT) ctl.error(new Error("too large"));
+        else ctl.enqueue(chunk);
+      },
+    }),
+  );
   let form: FormData;
   try {
-    form = await req.formData();
+    form = await new Response(capped, { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
   } catch {
+    if (read > LIMIT) return json({ ok: false, error: TOO_LARGE }, 413);
     return json({ ok: false, error: "הקובץ לא הגיע. אפשר לנסות שוב" }, 400);
   }
   const file = form.get("file");

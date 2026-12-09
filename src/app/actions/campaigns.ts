@@ -25,7 +25,7 @@ import {
   type VideoState,
 } from "@/lib/metaAds";
 import { money, wizardSchema } from "@/lib/metaAdsSpec";
-import { capiDatasetId, saveCapi, sendTest } from "@/lib/metaCapi";
+import { capiDatasetId, resumeCapi, saveCapi, sendTest } from "@/lib/metaCapi";
 import { prisma } from "@/lib/db";
 import { ActionError, requestIp, requireActionUser } from "@/lib/session";
 
@@ -147,6 +147,8 @@ export async function connectAdsTokenAction(token: string): Promise<ActionResult
   return run(async () => {
     const u = await requireActionUser("campaigns.manage");
     const r = await meta(() => connectAds(String(token ?? ""), "system", { id: u.id, name: u.name }));
+    // stages for Meta that waited for a working token go out at the next round
+    await resumeCapi();
     await audit({ actorId: u.id, actorName: u.name, action: "ads.connect", meta: { accounts: r.accounts, by: "token" }, ip: await requestIp() });
     // the first numbers, in the background
     syncAll().catch((e) => console.error("[meta-ads] first sync failed", e));

@@ -7,6 +7,8 @@ export type UndoModel = "lead" | "activity" | "meeting" | "task" | "inquiry" | "
 type Op = { t: "create"; model: UndoModel; id: string } | { t: "update"; model: UndoModel; id: string; before: Record<string, unknown> };
 
 export const UNDO_WINDOW_MS = 2 * 60_000;
+/** What goes out of the system because of a change (a stage sent to Meta) waits until the change can't be undone. */
+export const SEND_HOLD_MS = UNDO_WINDOW_MS + 30_000;
 
 function delegate(tx: Tx, model: UndoModel) {
   // these models share the calls used here
@@ -54,6 +56,9 @@ export async function withUndo<T>(userId: string, label: string, fn: (tx: Tx, re
       const rec = new Recorder(tx);
       const result = await fn(tx, rec);
       if (!rec.ops.length) return { result, undoId: undefined };
+      // the time to undo starts now, when the change is saved (a bulk change can take a while): so does the wait
+      const events = rec.ops.flatMap((o) => (o.t === "create" && o.model === "metaEvent" ? [o.id] : []));
+      if (events.length) await tx.metaEvent.updateMany({ where: { id: { in: events } }, data: { sendAfter: new Date(Date.now() + SEND_HOLD_MS) } });
       const log = await tx.actionLog.create({ data: { userId, label, ops: rec.ops as never } });
       return { result, undoId: log.id };
     },
@@ -73,7 +78,8 @@ export async function undo(userId: string, id: string): Promise<{ ok: true; labe
     if (!claim.count) return false;
     for (const op of [...ops].reverse()) {
       const d = delegate(tx, op.model);
-      if (op.t === "create") await d.deleteMany({ where: { id: op.id } });
+      // a stage Meta already got stays on record, so it isn't sent again
+      if (op.t === "create") await d.deleteMany({ where: op.model === "metaEvent" ? { id: op.id, status: { not: "sent" } } : { id: op.id } });
       else {
         const data: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(op.before)) data[k] = unpack(v);

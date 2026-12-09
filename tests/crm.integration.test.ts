@@ -468,6 +468,7 @@ d("CRM rules on a real database", () => {
     const meta = await import("@/lib/meta");
     const leads = await import("@/lib/metaLeads");
     const capi = await import("@/lib/metaCapi");
+    const stages = await import("@/lib/metaStages");
     const report = await import("@/lib/campaignReport");
     await prisma.metaEvent.deleteMany({});
     await prisma.setting.deleteMany({ where: { key: { in: ["meta.capi", "meta.capi.state"] } } });
@@ -529,7 +530,7 @@ d("CRM rules on a real database", () => {
       expect((await events({ leadId: michal.id })).map((e) => e.stage).sort()).toEqual(["lead", "meet", "process"]);
       expect((await undo.undo(by.id, booked.undoId!)).ok).toBe(true);
       expect((await events({ leadId: michal.id })).map((e) => e.stage)).toEqual(["lead"]);
-      await book();
+      const rebooked = await book();
 
       // nothing is sent while sending is off
       expect(await capi.sendDue(soon())).toEqual({ sent: 0, failed: 0, retry: 0, off: true });
@@ -545,7 +546,7 @@ d("CRM rules on a real database", () => {
       expect(sent.length).toBe(1);
       expect(sent[0]).toMatchObject({ proof: false, test: null });
       expect(sent[0].data).toContain(`"lead_id":${LEAD},`);
-      const got = JSON.parse(sent[0].data) as { event_name: string; event_time: number; action_source: string; custom_data: unknown; user_data: { ph?: string[]; em?: string[] } }[];
+      const got = JSON.parse(sent[0].data) as { event_name: string; event_time: number; event_id: string; action_source: string; custom_data: unknown; user_data: { ph?: string[]; em?: string[] } }[];
       expect(got[0].event_name).toBe("Lead");
       expect(got.map((e) => e.event_name).sort()).toEqual(["Contacted", "Lead", "Meeting Scheduled"]);
       expect(got[0].event_time).toBe(Math.floor(Date.parse(first.created_time!) / 1000));
@@ -553,11 +554,20 @@ d("CRM rules on a real database", () => {
       expect(got[0].custom_data).toEqual({ event_source: "crm", lead_event_source: "Meitar CRM" });
       expect(got[0].user_data.ph).toEqual([capi.phoneHash("+972500000971")]);
       expect(got[0].user_data.em).toEqual([capi.emailHash("michal@example.com")]);
+      // each with its own id, the lead and the stage, so Meta counts an event it got twice once
+      expect(got.map((e) => e.event_id).sort()).toEqual([`crm-${LEAD}-lead`, `crm-${LEAD}-meet`, `crm-${LEAD}-process`]);
       expect((await events({ leadId: michal.id })).every((e) => e.status === "sent" && e.trace === "TRACE" && e.sentAt)).toBe(true);
       expect((await capi.capiSettings()).lastSentAt).not.toBeNull();
       // sent once: the next round has nothing more
       expect((await capi.sendDue(soon(400_000))).sent).toBe(0);
       expect(sent.length).toBe(1);
+      // undone after Meta got it (only possible here because the clock was pushed): what Meta got stays on record,
+      // so booking again sends nothing twice
+      expect((await undo.undo(by.id, rebooked.undoId!)).ok).toBe(true);
+      expect((await events({ leadId: michal.id })).map((e) => `${e.stage}:${e.status}`).sort()).toEqual(["lead:sent", "meet:sent", "process:sent"]);
+      await book();
+      expect((await events({ leadId: michal.id })).length).toBe(3);
+      expect((await capi.sendDue(soon(400_000))).sent).toBe(0);
 
       // the meeting takes place: only the new stage is queued
       const m = await prisma.meeting.findFirstOrThrow({ where: { leadId: michal.id, status: "set" } });
@@ -573,6 +583,15 @@ d("CRM rules on a real database", () => {
       expect(sent.length).toBe(1 + 3);
       expect((await events({ leadId: roi.id }))[0]).toMatchObject({ stage: "lead", status: "failed", error: "Invalid parameter", trace: "BAD" });
       expect((await events({ leadId: michal.id })).find((e) => e.stage === "held")).toMatchObject({ status: "sent", trace: "OK2" });
+
+      // a change that took long to save (a big bulk change): the wait is counted from when it was saved, as the time to undo is
+      const savedAt = Date.now();
+      const slow = await undo.withUndo(by.id, "slow", (tx, rec) => stages.queueStage(tx, rec, roi.id, "process", null, new Date(savedAt - 600_000)));
+      const late = await prisma.metaEvent.findUniqueOrThrow({ where: { metaLeadId_stage: { metaLeadId: ROI, stage: "process" } } });
+      expect(late.eventTime.getTime()).toBe(savedAt - 600_000);
+      expect(late.sendAfter.getTime()).toBeGreaterThanOrEqual(savedAt + undo.SEND_HOLD_MS);
+      expect((await undo.undo(by.id, slow.undoId!)).ok).toBe(true);
+      expect(await prisma.metaEvent.count({ where: { metaLeadId: ROI, stage: "process" } })).toBe(0);
 
       // Facebook not answering: it waits and is tried again later, then goes
       await undo.withUndo(by.id, "won", (tx, rec) => crm.setLeadStatus(tx, rec, michal.id, "won", by.id));
@@ -618,6 +637,36 @@ d("CRM rules on a real database", () => {
       expect(await capi.sendTest("TEST123")).toEqual({ received: 1, trace: "OK4", real: true });
       expect(sent.at(-1)).toMatchObject({ test: "TEST123" });
       expect(sent.at(-1)?.data).toContain(`"lead_id":${ROI2},`);
+
+      // the dataset refused (a wrong number, or one not shared with the token's user): no event fails, none is counted
+      // as tried, and sending stops for a while and says why. Saving the settings again tries at once
+      await prisma.metaEvent.updateMany({ where: { status: "pending" }, data: { status: "expired" } });
+      const four = ["7000001", "7000002", "7000003", "7000004"];
+      await prisma.metaEvent.createMany({ data: four.map((id) => ({ leadId: roi.id, metaLeadId: id, stage: "lead", eventTime: new Date(Date.now() - 60_000), sendAfter: new Date(Date.now() - 60_000) })) });
+      const queued = () => prisma.metaEvent.findMany({ where: { metaLeadId: { in: four } } });
+      const refuse = (message: string, error_subcode: number) => () => new Response(JSON.stringify({ error: { message, code: 100, error_subcode, fbtrace_id: "NO" } }), { status: 400 });
+      await capi.resumeCapi();
+      reply = refuse("Unsupported post request. Object with ID '9900001' does not exist, cannot be loaded due to missing permissions, or does not support this operation", 33);
+      let asked = sent.length;
+      expect(await capi.sendDue(soon())).toEqual({ sent: 0, failed: 0, retry: 4, off: false });
+      expect(sent.length).toBe(asked + 1);
+      expect((await queued()).map((e) => `${e.status}:${e.attempts}`)).toEqual(four.map(() => "pending:0"));
+      expect((await capi.capiSettings()).lastError).toContain("מערך הנתונים");
+      asked = sent.length;
+      expect(await capi.sendDue(soon(300_000))).toEqual({ sent: 0, failed: 0, retry: 0, off: false });
+      expect(sent.length).toBe(asked);
+      // refused alike for every event, without saying why: the first three alone are refused just the same, so it isn't the events
+      await capi.resumeCapi();
+      reply = refuse("Invalid parameter", 2804050);
+      asked = sent.length;
+      expect(await capi.sendDue(soon())).toEqual({ sent: 0, failed: 0, retry: 4, off: false });
+      expect(sent.length).toBe(asked + 1 + 3);
+      expect((await queued()).map((e) => `${e.status}:${e.attempts}`)).toEqual(four.map(() => "pending:0"));
+      // fixed: saving the settings sends them at once, in one request
+      reply = () => ok("OK5");
+      await capi.saveCapi({ enabled: true, datasetId: "9900001", token: null, clearToken: false });
+      expect(await capi.sendDue(soon())).toEqual({ sent: 4, failed: 0, retry: 0, off: false });
+      expect((await queued()).every((e) => e.status === "sent" && e.trace === "OK5")).toBe(true);
 
       // the campaign's numbers: what Meta spent and counted, next to what happened to its clients here
       const today = new Date(`${report.dayKey(new Date())}T00:00:00Z`);

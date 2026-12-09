@@ -6,7 +6,7 @@ import { buildCampaignAction, pageDetailsAction, searchCitiesAction, videoStateA
 import { Icon } from "@/components/Icon";
 import { useToast } from "@/components/ui/Overlays";
 import type { AdPage, City, PageDetails } from "@/lib/metaAds";
-import { CTA_LABELS, CTA_TYPES, GOAL_LABELS, money, SPECIAL_LABELS, SPECIAL_MIN_RADIUS_KM, suggestName, toMinor, type Cta, type Goal, type Special } from "@/lib/metaAdsSpec";
+import { CITY_MAX_RADIUS_KM, CITY_MIN_RADIUS_KM, CTA_LABELS, CTA_TYPES, GOAL_LABELS, money, SPECIAL_LABELS, SPECIAL_MIN_RADIUS_KM, suggestName, toMinor, type Cta, type Goal, type Special } from "@/lib/metaAdsSpec";
 
 type Account = { id: string; name: string; currency: string; usable: boolean };
 type Project = { id: string; name: string };
@@ -45,7 +45,8 @@ type State = {
 const STEPS = ["בסיס", "טופס לידים", "קהל", "תקציב", "מודעות", "סיכום"];
 const SAVE_KEY = "cp-wizard";
 const AGES = Array.from({ length: 48 }, (_, i) => 18 + i);
-const RADII = [1, 3, 5, 10, 15, 25, 40, 60, 80];
+/** Around a city: Meta takes 17 to 80 km. */
+const RADII = [CITY_MIN_RADIUS_KM, 25, 40, 60, CITY_MAX_RADIUS_KM];
 const newKey = () => Math.random().toString(36).slice(2, 10);
 const lines = (s: string) =>
   s
@@ -212,7 +213,12 @@ export function Wizard({ accounts, projects, pages, capiReady, privacyUrl }: { a
       if (raw) {
         const saved = JSON.parse(raw) as { s: State; step: number };
         if (saved?.s?.accountId && accounts.some((a) => a.id === saved.s.accountId)) {
-          setS({ ...saved.s, ads: saved.s.ads.map((a) => ({ ...a, uploading: false, preview: undefined })) });
+          const radius = (r: number) => Math.min(CITY_MAX_RADIUS_KM, Math.max(CITY_MIN_RADIUS_KM, r));
+          setS({
+            ...saved.s,
+            audience: { ...saved.s.audience, cities: saved.s.audience.cities.map((c) => ({ ...c, radius: radius(c.radius) })) },
+            ads: saved.s.ads.map((a) => ({ ...a, uploading: false, preview: undefined })),
+          });
           setStep(Math.min(saved.step ?? 0, 4));
         }
       }
@@ -862,7 +868,7 @@ function Cities({ s, setAud }: { s: State; setAud: (p: Partial<State["audience"]
                 type="button"
                 disabled={chosen.has(c.key) || s.audience.cities.length >= 25}
                 onClick={() => {
-                  setAud({ cities: [...s.audience.cities, { key: c.key, name: c.name, radius: special ? SPECIAL_MIN_RADIUS_KM : 10 }] });
+                  setAud({ cities: [...s.audience.cities, { key: c.key, name: c.name, radius: special ? SPECIAL_MIN_RADIUS_KM : CITY_MIN_RADIUS_KM }] });
                   setQ("");
                   setFound([]);
                 }}
@@ -895,6 +901,11 @@ function Cities({ s, setAud }: { s: State; setAud: (p: Partial<State["audience"]
             </li>
           ))}
         </ul>
+      )}
+      {s.audience.cities.length > 0 && (
+        <small className="muted">
+          סביב עיר פייסבוק מאפשרים רדיוס של {special ? SPECIAL_MIN_RADIUS_KM : CITY_MIN_RADIUS_KM} עד {CITY_MAX_RADIUS_KM} ק״מ.
+        </small>
       )}
     </div>
   );

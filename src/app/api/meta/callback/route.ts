@@ -7,6 +7,7 @@ import { appBaseURL } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { MetaError, metaConfig, pagesFromLogin, sealToken, subscribePage, tokenFromLogin } from "@/lib/meta";
 import { adsErrorText, connectAds, syncAll } from "@/lib/metaAds";
+import { resumeCapi } from "@/lib/metaCapi";
 import { inviteById } from "@/lib/metaInvites";
 import { pullAll } from "@/lib/metaLeads";
 import { can, getCurrentUser, requestIp } from "@/lib/session";
@@ -32,6 +33,7 @@ async function adsCallback(q: URLSearchParams, state: string | undefined) {
   try {
     const token = await tokenFromLogin(cfg, q.get("code") as string);
     const r = await connectAds(token, "login", { id: u.id, name: u.name });
+    await resumeCapi();
     await audit({ actorId: u.id, actorName: u.name, action: "ads.connect", meta: { accounts: r.accounts, by: "login" }, ip: await requestIp() });
     syncAll().catch((e) => console.error("[meta-ads] first sync failed", e));
     return back("connected", `&accounts=${r.accounts}` + (r.missing.length ? `&missing=${encodeURIComponent(r.missing.join(","))}` : ""));

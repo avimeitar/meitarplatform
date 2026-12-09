@@ -136,9 +136,13 @@ Under **שיווק → קמפיינים**, the CRM builds Meta lead campaigns fr
 | לא רלוונטי | `Disqualified`, or `Junk Lead` when the reason is marked as "not a real lead" in רשימות והגדרות |
 
 - Each stage of a lead is sent once. A stage that was skipped is sent too: a held meeting means a meeting was scheduled.
-- A change waits two and a half minutes before it is sent, so the "ביטול" that follows every change (for two minutes) also takes it back.
+- A change waits two and a half minutes from when it is saved before it is sent, so the "ביטול" that follows every change (for two minutes) also takes it back. That holds for changes to many clients at once too.
 - What is sent: the Meta lead id, the event and its time, and the phone and email hashed (SHA-256). No names, notes, calls or messages. The privacy policy (`/privacy`) says so.
-- Meta accepts events up to 7 days old; anything older is dropped. An event Meta refuses is set aside and listed under "אירועים שנכשלו" in the settings; a connection error is retried with growing waits.
+- Meta accepts events up to 7 days old; anything older is dropped. Until then nothing is given up:
+  - Facebook not answering: each event is tried again later, with growing waits.
+  - The token, its permissions or the dataset refused (an expired connection, a wrong dataset ID, a dataset not shared with the system user): sending stops for 15 minutes at a time and the settings say why. Saving the settings or connecting the ad account again resumes it at once.
+  - Only an event Meta refuses for itself fails. It is listed under "אירועים שנכשלו" in the settings.
+- Each event carries an id made of the lead and the stage, so an event that reaches Meta twice is counted once.
 - A client who was already in the CRM and then filled a form: only the stages beyond the one they had already reached are sent.
 
 ## Prompt for the browser agent: campaigns (copy everything below)
