@@ -11,6 +11,8 @@ import {
   MEETING,
   NEXT,
   SORTS,
+  COLUMN_SORTS,
+  sortKey,
   TRIES,
   VIEW_KEYS,
   VIEWS,
@@ -35,7 +37,7 @@ import {
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
 import { can, requirePageUser } from "@/lib/session";
-import { LeadsTable, type LeadRow } from "./LeadsTable";
+import { LeadsTable, type ColumnSorts, type LeadRow } from "./LeadsTable";
 import { AutoSubmitForm } from "@/components/ui/AutoSubmitForm";
 
 export const metadata = { title: "לקוחות" };
@@ -168,6 +170,16 @@ export default async function LeadsPage({
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     return `/leads?${p.toString()}`;
   };
+  // the column names sort the list: the first click one way, the next click the other way
+  const sorted = sortKey(sp.sort, view, !!q);
+  const colSort: ColumnSorts = Object.fromEntries(
+    Object.entries(COLUMN_SORTS).map(([col, s]) => {
+      const cur = sorted === s.first ? s.first : sorted === s.second ? s.second : null;
+      const key = cur === s.first ? s.second : s.first;
+      const on = cur ? (cur === "new" || cur.endsWith("_desc") ? "desc" : "asc") : null;
+      return [col, { href: keep({ sort: key, q: q || undefined }), on, next: SORTS[key] }];
+    }),
+  );
   const range = createdRange(sp);
   const dated = !!(range.from || range.to);
   // how many filters are on: the dates count once, and the client manager only for managers
@@ -509,6 +521,7 @@ export default async function LeadsPage({
             total={total}
             filter={{ ...current, ...(q ? { q } : {}) }}
             query={q}
+            sorts={colSort}
             canCreate={can(u, "leads.create")}
           />
           {total > rows.length && (

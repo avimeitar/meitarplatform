@@ -11,7 +11,26 @@ import { BulkBar, type BulkLists } from "./BulkBar";
 
 export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; email: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string };
 
-export function LeadsTable({ rows, canBulk, bulk, total, filter, query, canCreate }: { rows: LeadRow[]; canBulk: boolean; bulk: BulkLists; total: number; filter: Record<string, string>; query: string; canCreate: boolean }) {
+/** For each column that sorts: where a click on its name leads, and the order it shows now (if any). */
+export type ColumnSorts = Record<string, { href: string; on: "asc" | "desc" | null; next: string }>;
+
+/** A column name that sorts the list when clicked, with an arrow on the column the list is sorted by. */
+function SortTh({ col, sorts, children }: { col: string; sorts: ColumnSorts; children: string }) {
+  const s = sorts[col];
+  if (!s) return <th>{children}</th>;
+  return (
+    <th aria-sort={s.on === "asc" ? "ascending" : s.on === "desc" ? "descending" : undefined}>
+      <Link className={"th-sort" + (s.on ? " on" : "")} href={s.href} scroll={false} title={s.next} aria-label={`${children}: ${s.next}`}>
+        {children}
+        <span className="arr" aria-hidden="true">
+          {s.on === "asc" ? "▲" : s.on === "desc" ? "▼" : "↕"}
+        </span>
+      </Link>
+    </th>
+  );
+}
+
+export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, canCreate }: { rows: LeadRow[]; canBulk: boolean; bulk: BulkLists; total: number; filter: Record<string, string>; query: string; sorts: ColumnSorts; canCreate: boolean }) {
   const router = useRouter();
   const sheets = useLeadSheets();
   const newLead = useNewLead();
@@ -39,15 +58,33 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, canCreat
                   </label>
                 </th>
               )}
-              <th>שם</th>
-              <th>טלפון</th>
-              <th>נוצר</th>
-              <th>אימייל</th>
-              <th>מקור הגעה</th>
-              <th>פרויקט</th>
-              <th>סטטוס</th>
-              <th>מנהל לקוח</th>
-              <th>מתי לחזור</th>
+              <SortTh col="name" sorts={sorts}>
+                שם
+              </SortTh>
+              <SortTh col="phone" sorts={sorts}>
+                טלפון
+              </SortTh>
+              <SortTh col="created" sorts={sorts}>
+                נוצר
+              </SortTh>
+              <SortTh col="email" sorts={sorts}>
+                אימייל
+              </SortTh>
+              <SortTh col="source" sorts={sorts}>
+                מקור הגעה
+              </SortTh>
+              <SortTh col="project" sorts={sorts}>
+                פרויקט
+              </SortTh>
+              <SortTh col="status" sorts={sorts}>
+                סטטוס
+              </SortTh>
+              <SortTh col="owner" sorts={sorts}>
+                מנהל לקוח
+              </SortTh>
+              <SortTh col="next" sorts={sorts}>
+                מתי לחזור
+              </SortTh>
               <th className="c-act">
                 <span className="sr">פעולות</span>
               </th>
