@@ -9,7 +9,7 @@ import { Due, Owner, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, type SheetLead } from "@/components/crm/Sheets";
 import { BulkBar, type BulkLists } from "./BulkBar";
 
-export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; email: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null };
+export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; email: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string };
 
 export function LeadsTable({ rows, canBulk, bulk, total, filter, query, canCreate }: { rows: LeadRow[]; canBulk: boolean; bulk: BulkLists; total: number; filter: Record<string, string>; query: string; canCreate: boolean }) {
   const router = useRouter();
@@ -41,6 +41,7 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, canCreat
               )}
               <th>שם</th>
               <th>טלפון</th>
+              <th>נוצר</th>
               <th>אימייל</th>
               <th>מקור הגעה</th>
               <th>פרויקט</th>
@@ -75,6 +76,11 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, canCreat
                 <td className="c-phone">
                   <span className="ltr">{r.phone}</span>
                 </td>
+                <td className="c-created">
+                  <time className="ltr" dateTime={r.createdIso}>
+                    {r.created}
+                  </time>
+                </td>
                 <td className="c-email">{r.email ? <span className="ltr">{r.email}</span> : null}</td>
                 <td className="c-src">{r.source}</td>
                 <td className="c-proj">{r.projectName}</td>
@@ -98,7 +104,7 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, canCreat
             ))}
             {!rows.length && (
               <tr>
-                <td colSpan={10} className="empty" style={{ textAlign: "center" }}>
+                <td colSpan={11} className="empty" style={{ textAlign: "center" }}>
                   {query ? (
                     <>
                       לא מצאנו לקוח עם ״{query}״.

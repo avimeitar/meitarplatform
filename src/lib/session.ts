@@ -26,6 +26,11 @@ export function can(u: Pick<CurrentUser, "permissions"> | null | undefined, p: P
   return !!u && u.permissions.includes(p);
 }
 
+/** Management: whoever runs the system (users and permissions). They get the management look and screens. */
+export function isManagement(u: Pick<CurrentUser, "permissions">): boolean {
+  return can(u, "users.manage") && can(u, "roles.manage");
+}
+
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   if (!authConfigured().ok) return null;
   const session = await getAuth().api.getSession({ headers: await headers() });

@@ -6,6 +6,7 @@ import { LeadLink, nOf, Owner, StatusPill } from "@/components/crm/bits";
 import { TaskList } from "@/components/crm/TaskList";
 import { dayLabel, MON, relTime, WD } from "@/lib/crm/dates";
 import { agentHome, managerDashboard } from "@/lib/crm/views";
+import { performance, periodOf, type RepRow } from "@/lib/crm/performance";
 import { can, requirePageUser } from "@/lib/session";
 
 export const metadata = { title: "ראשי" };
@@ -109,7 +110,7 @@ async function AgentHome() {
 
 async function ManagerHome({ days }: { days: number }) {
   const u = await requirePageUser("reports.view");
-  const d = await managerDashboard(days);
+  const [d, perf] = await Promise.all([managerDashboard(days), performance(periodOf({ p: "month" }), { projectId: null, source: null, repId: null })]);
   const unassigned = d.unassignedIds;
   const canAssign = can(u, "leads.assign");
   const night = new Date(d.nightStart);
@@ -211,6 +212,7 @@ async function ManagerHome({ days }: { days: number }) {
           ))}
         </ol>
       </div>
+      <Achievements reps={perf.reps} tiles={perf.tiles} prev={perf.prev} />
       <div className="panel" style={{ marginTop: 16 }}>
         <div className="panel-head">
           <h2>משימות הצוות</h2>
@@ -248,5 +250,97 @@ async function ManagerHome({ days }: { days: number }) {
         </div>
       </div>
     </section>
+  );
+}
+
+type Totals = { deals: number; held: number; set: number };
+
+/** This month's achievements: the team's totals against last month, and who leads in deals and meetings. */
+function Achievements({ reps, tiles, prev }: { reps: RepRow[]; tiles: Totals; prev: Totals }) {
+  // the people who did something this month, best first: deals, then meetings held, then meetings set
+  const board = reps
+    .filter((r) => r.deals || r.held || r.set || r.received)
+    .sort((a, b) => b.deals - a.deals || b.held - a.held || b.set - a.set || b.received - a.received);
+  const lead = (k: "deals" | "held" | "set") => {
+    const top = board.reduce<RepRow | null>((best, r) => (r[k] > 0 && (!best || r[k] > best[k]) ? r : best), null);
+    return top ? { name: top.name, n: top[k] } : null;
+  };
+  const stars: { title: string; icon: "key" | "cc" | "cal"; who: { name: string; n: number } | null }[] = [
+    { title: "הכי הרבה עסקאות", icon: "key", who: lead("deals") },
+    { title: "הכי הרבה פגישות שהתקיימו", icon: "cc", who: lead("held") },
+    { title: "הכי הרבה פגישות שנקבעו", icon: "cal", who: lead("set") },
+  ];
+  const change = (a: number, b: number) => (a === b ? "כמו בחודש שעבר" : a > b ? `${a - b}+ מאותם ימים בחודש שעבר` : `${b - a}- מאותם ימים בחודש שעבר`);
+  const totals: [string, number, number][] = [
+    ["עסקאות שנחתמו", tiles.deals, prev.deals],
+    ["פגישות שהתקיימו", tiles.held, prev.held],
+    ["פגישות שנקבעו", tiles.set, prev.set],
+  ];
+  const medal = ["🥇", "🥈", "🥉"];
+  return (
+    <div className="panel achieve" style={{ marginTop: 16 }}>
+      <div className="panel-head">
+        <h2>הישגים החודש</h2>
+        <Link className="link" href="/performance">
+          לכל הביצועים
+        </Link>
+      </div>
+      <div className="ach-totals">
+        {totals.map(([l, n, p]) => (
+          <div key={l} className="ach-tile">
+            <b>{n}</b>
+            <span>{l}</span>
+            <small className={n > p ? "up" : n < p ? "down" : ""}>{change(n, p)}</small>
+          </div>
+        ))}
+      </div>
+      <div className="ach-stars">
+        {stars.map((s) => (
+          <div key={s.title} className="ach-star">
+            <Icon name={s.icon} />
+            <div>
+              <small>{s.title}</small>
+              <b>{s.who ? `${s.who.name} (${s.who.n})` : "עוד אין"}</b>
+            </div>
+          </div>
+        ))}
+      </div>
+      {board.length > 0 ? (
+        <div style={{ overflow: "auto" }}>
+          <table className="mini">
+            <thead>
+              <tr>
+                <th>מקום</th>
+                <th>שם</th>
+                <th>לקוחות שקיבלו</th>
+                <th>שיחות</th>
+                <th>פגישות שנקבעו</th>
+                <th>פגישות שהתקיימו</th>
+                <th>עסקאות</th>
+              </tr>
+            </thead>
+            <tbody>
+              {board.map((r, i) => (
+                <tr key={r.id}>
+                  <td>{medal[i] ?? i + 1}</td>
+                  <td>
+                    <Owner name={r.name} />
+                  </td>
+                  <td>{r.received}</td>
+                  <td>{r.calls}</td>
+                  <td>{r.set}</td>
+                  <td>{r.held}</td>
+                  <td>
+                    <b>{r.deals}</b>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="empty">עוד אין הישגים החודש.</p>
+      )}
+    </div>
   );
 }

@@ -1,7 +1,7 @@
 import { prisma } from "./db";
 import { normalizePhone } from "./phone";
 import { BUILT_IN_ROLES, type BuiltInRoleKey } from "./permissions";
-import { LOCKED, REQUIRE_CODE, applyRequireCode, setFlag } from "./settings";
+import { LEAD_OWNER, LOCKED, REQUIRE_CODE, applyRequireCode, setDefaultLeadOwner, setFlag } from "./settings";
 import { createInviteLink, createUserRecord, setUserPassword } from "./users";
 
 const DEFAULT_PROJECTS = [
@@ -29,6 +29,17 @@ export async function ensureBaseData(): Promise<void> {
   if ((await prisma.project.count()) === 0) {
     await prisma.project.createMany({ data: DEFAULT_PROJECTS.map((p, i) => ({ ...p, sortOrder: i })) });
   }
+}
+
+/** Who gets new clients until someone changes it in the settings: אבי אבוטבול. Set once; a later choice is kept. */
+const FIRST_LEAD_OWNER = "אבי אבוטבול";
+
+async function ensureLeadOwner(): Promise<void> {
+  if (await prisma.setting.findUnique({ where: { key: LEAD_OWNER } })) return;
+  const people = await prisma.user.findMany({ where: { active: true, deletedAt: null }, select: { id: true, name: true } });
+  const clean = (s: string) => s.trim().replace(/\s+/g, " ");
+  const avi = people.find((p) => clean(p.name) === FIRST_LEAD_OWNER);
+  if (avi) await setDefaultLeadOwner(avi.id);
 }
 
 /**
@@ -66,6 +77,7 @@ export async function bootstrap(): Promise<void> {
   try {
     await ensureBaseData();
     await bootstrapAdmin();
+    await ensureLeadOwner();
   } catch (err) {
     console.error("[bootstrap] failed", err);
   }

@@ -5,6 +5,7 @@ import type { Recorder } from "@/lib/undo";
 import { meetingClient, MS, OPEN_STATUSES, ST, taskState, type LeadStatus, type MeetingStatus, type TaskState } from "./constants";
 import { HOUR, WD, addDays, at, fD, fT, nextWorkday, relTime, sameDay, sod } from "./dates";
 import { getLists } from "@/lib/lists";
+import { defaultLeadOwner } from "@/lib/settings";
 
 type By = { id: string; name: string };
 
@@ -103,6 +104,11 @@ export async function pickAutoOwner(tx: Tx): Promise<string | null> {
   return (await autoOwnerPicker(tx))();
 }
 
+/** A new client's manager: the default one from the settings, or else the automatic distribution. */
+export async function newLeadOwner(tx: Tx): Promise<string | null> {
+  return (await defaultLeadOwner(tx)) ?? (await pickAutoOwner(tx));
+}
+
 /** Keeps who got the lead and when, for "leads received" in the performance numbers. */
 async function recordAssignment(tx: Tx, rec: Recorder, leadId: string, userId: string, byId: string | null) {
   const row = await tx.leadAssignment.create({ data: { leadId, userId, byId } });
@@ -134,7 +140,8 @@ export type NewLeadInput = {
   email?: string | null;
   source: string;
   projectId?: string | null;
-  owner?: string | "auto" | null;
+  /** "default": the default client manager from the settings (or the distribution, if none); "auto": the distribution */
+  owner?: string | "auto" | "default" | null;
   consent?: boolean;
   campaign?: string | null;
   page?: string | null;
@@ -163,7 +170,7 @@ export async function createOrMergeLead(
       await setLead(tx, rec, existing.id, { attempts: 0, nextAt: null });
       // whoever had the lead before may have left
       if (!existing.owner || !existing.owner.active || existing.owner.deletedAt) {
-        const next = await pickAutoOwner(tx);
+        const next = await newLeadOwner(tx);
         if (next) {
           await assignLead(tx, rec, existing.id, next, by);
           ownerId = next;
@@ -173,7 +180,7 @@ export async function createOrMergeLead(
     }
     return { leadId: existing.id, duplicate: true, ownerName, ownerId };
   }
-  const ownerId = input.owner === "auto" ? await pickAutoOwner(tx) : (input.owner ?? null);
+  const ownerId = input.owner === "default" ? await newLeadOwner(tx) : input.owner === "auto" ? await pickAutoOwner(tx) : (input.owner ?? null);
   const owner = ownerId ? await tx.user.findUnique({ where: { id: ownerId }, select: { name: true } }) : null;
   const lead = await tx.lead.create({
     data: {

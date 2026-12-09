@@ -78,6 +78,9 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .me b{display:block;color:#fff;font-weight:600}
 .me small{color:#8CA3CC}
 .me svg{margin-inline-start:auto;color:#8CA3CC}
+.me.mgmt{background:linear-gradient(135deg,rgba(242,196,92,.18),rgba(242,196,92,.04));box-shadow:inset 0 0 0 1px rgba(242,196,92,.45)}
+.me.mgmt .av{background:#F2C45C;color:#3A2A00}
+.mgmt-tag{display:inline-block;margin-inline-end:6px;padding:0 7px;border-radius:999px;background:#F2C45C;color:#3A2A00;font-size:11px;font-weight:700;line-height:18px}
 .me-pop{position:absolute;bottom:calc(100% + 8px);inset-inline:0;z-index:40;padding:8px;background:var(--surface);color:var(--ink);border-radius:12px;box-shadow:0 16px 40px rgba(0,20,60,.35)}
 .me-pop p{font-size:var(--fs-1);color:var(--ink-3);padding:4px 8px 6px}
 .me-pop button{display:flex;align-items:center;gap:10px;width:100%;padding:8px;border:0;border-radius:8px;background:transparent;text-align:start}
@@ -251,6 +254,18 @@ input[type=checkbox]{accent-color:var(--blue);width:16px;height:16px;margin:0}
 .funnel{padding:20px 14px 22px;margin-top:16px}
 .funnel .panel-head{padding:0 6px}
 .mini{width:100%;border-collapse:collapse}
+.ach-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.ach-tile{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border:1px solid var(--line-soft);border-radius:12px;background:#FAFBFD}
+.ach-tile b{font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
+.ach-tile span{color:var(--ink-2,inherit);font-weight:500}
+.ach-tile small{font-size:var(--fs-1);color:var(--ink-3)}
+.ach-tile small.up{color:var(--wa)}
+.ach-tile small.down{color:var(--amber)}
+.ach-stars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.ach-star{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:#FFF8E6;border:1px solid #F1DCA3}
+.ach-star svg{flex:none;color:#8A5300}
+.ach-star small{display:block;font-size:var(--fs-1);color:var(--ink-3)}
+@media (max-width:720px){.ach-totals,.ach-stars{grid-template-columns:1fr}}
 .mini th,.mini td{padding:10px 8px;text-align:start;border-bottom:1px solid var(--line-soft);white-space:nowrap;font-variant-numeric:tabular-nums}
 .mini th{font-size:var(--fs-1);font-weight:500;color:var(--ink-3)}
 .mini tbody tr:last-child td{border-bottom:0}
@@ -311,6 +326,8 @@ input[type=checkbox]{accent-color:var(--blue);width:16px;height:16px;margin:0}
 .leads td small,.mtable td small{display:block;font-size:var(--fs-1);color:var(--ink-3)}
 .leads td small.m-only{display:none}
 .leads .name{font-weight:600}
+.leads .c-created{color:var(--ink-3);font-size:var(--fs-1)}
+.leads th,.leads td{padding-inline:12px}
 .c-email{color:var(--ink-2);font-size:var(--fs-1)}
 .cbx{display:grid;place-items:center;width:22px;height:22px;cursor:pointer}
 .c-act{text-align:end}
@@ -661,7 +678,7 @@ textarea:focus,.fld input:focus,.fld select:focus{outline:0;border-color:var(--b
   .leads .c-name{grid-area:name;white-space:normal}
   .leads .c-status{grid-area:status;justify-self:end}
   .leads .c-act{grid-area:act;justify-self:end}
-  .leads .c-phone,.leads .c-email,.leads .c-proj,.leads .c-src,.leads .c-owner,.leads .c-next{display:none}
+  .leads .c-phone,.leads .c-email,.leads .c-proj,.leads .c-src,.leads .c-owner,.leads .c-next,.leads .c-created{display:none}
   .leads td small.m-only{display:block}
   .mtable thead{display:none}
   .mtable,.mtable tbody{display:block}

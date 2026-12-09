@@ -9,7 +9,7 @@ import { normalizePhone } from "@/lib/phone";
 export type ProjectOption = { id: string; name: string };
 export type PersonOption = { id: string; name: string };
 
-export function NewLeadForm({ projects, people, sources, canAssign, me, prefill }: { projects: ProjectOption[]; people: PersonOption[]; sources: string[]; canAssign: boolean; me: { id: string; name: string }; prefill?: string }) {
+export function NewLeadForm({ projects, people, sources, canAssign, me, defaultOwner, prefill }: { projects: ProjectOption[]; people: PersonOption[]; sources: string[]; canAssign: boolean; me: { id: string; name: string }; defaultOwner?: PersonOption | null; prefill?: string }) {
   const router = useRouter();
   const drawer = useDrawer();
   const toast = useToast();
@@ -19,7 +19,8 @@ export function NewLeadForm({ projects, people, sources, canAssign, me, prefill 
   const [email, setEmail] = useState("");
   const [projectId, setProjectId] = useState("");
   const [source, setSource] = useState(sources[0] ?? "אחר");
-  const [owner, setOwner] = useState(me.id);
+  // a new client goes to the default client manager from the settings, unless someone else is chosen
+  const [owner, setOwner] = useState(defaultOwner && defaultOwner.id !== me.id ? "default" : me.id);
   const [consent, setConsent] = useState(false);
   const [err, setErr] = useState<{ field?: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -88,10 +89,11 @@ export function NewLeadForm({ projects, people, sources, canAssign, me, prefill 
         <span>מי מטפל</span>
         <select value={owner} onChange={(e) => setOwner(e.target.value)}>
           <option value={me.id}>{me.name} (אני)</option>
+          {defaultOwner && defaultOwner.id !== me.id && <option value="default">{defaultOwner.name} (ברירת המחדל)</option>}
           <option value="auto">חלוקה אוטומטית בין הסוכנים</option>
           {canAssign &&
             people
-              .filter((p) => p.id !== me.id)
+              .filter((p) => p.id !== me.id && p.id !== defaultOwner?.id)
               .map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}

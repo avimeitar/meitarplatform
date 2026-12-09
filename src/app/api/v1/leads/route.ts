@@ -92,7 +92,7 @@ async function take(key: ApiKeyRow, data: Body): Promise<Response> {
     email: lead.email,
     source,
     projectId,
-    owner: "auto" as const,
+    owner: "default" as const,
     consent: lead.consent,
     campaign: lead.campaign,
     page: lead.page,

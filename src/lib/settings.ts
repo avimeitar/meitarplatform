@@ -1,4 +1,4 @@
-import { prisma } from "./db";
+import { prisma, type Tx } from "./db";
 import { rolePermissions } from "./permissions";
 
 // System-wide switches that the administrator controls from the users screen.
@@ -32,6 +32,26 @@ export async function defaultMeetingHost(): Promise<string | null> {
 export async function setDefaultMeetingHost(userId: string | null): Promise<void> {
   if (!userId) await prisma.setting.deleteMany({ where: { key: MEETING_HOST } });
   else await prisma.setting.upsert({ where: { key: MEETING_HOST }, create: { key: MEETING_HOST, value: userId }, update: { value: userId } });
+}
+
+/** Who gets every new client (forms, campaigns, the intake API and clients added by hand), unless someone else is chosen. */
+export const LEAD_OWNER = "leads.defaultOwner";
+
+type SettingReader = Pick<Tx, "setting" | "user">;
+
+/** The default client manager for new clients, if one is set and still active. */
+export async function defaultLeadOwner(db: SettingReader = prisma): Promise<string | null> {
+  const row = await db.setting.findUnique({ where: { key: LEAD_OWNER } });
+  const id = typeof row?.value === "string" ? row.value : null;
+  if (!id) return null;
+  const u = await db.user.findFirst({ where: { id, active: true, deletedAt: null }, select: { id: true } });
+  return u?.id ?? null;
+}
+
+/** Turning it off is kept too (as ""), so the start-up default is not put back. */
+export async function setDefaultLeadOwner(userId: string | null): Promise<void> {
+  const value = userId ?? "";
+  await prisma.setting.upsert({ where: { key: LEAD_OWNER }, create: { key: LEAD_OWNER, value }, update: { value } });
 }
 
 export const requireCode = () => getFlag(REQUIRE_CODE, false);

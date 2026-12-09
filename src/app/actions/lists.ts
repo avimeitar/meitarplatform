@@ -8,7 +8,7 @@ import { prisma } from "@/lib/db";
 import { cleanTemplates, MAX_TEMPLATES, MAX_TEXT, MAX_TITLE, MEETING_TEMPLATE, type WaTemplate } from "@/lib/crm/messages";
 import { cleanItem, saveList } from "@/lib/lists";
 import { ActionError, requestIp, requireActionUser } from "@/lib/session";
-import { setDefaultMeetingHost } from "@/lib/settings";
+import { setDefaultLeadOwner, setDefaultMeetingHost } from "@/lib/settings";
 
 // the lists show up in forms and filters everywhere
 function refresh() {
@@ -77,6 +77,23 @@ export async function setMeetingHostAction(userId: string | null): Promise<Actio
     await record(u, "meeting host", { userId: userId ?? null });
     refresh();
     return { message: name ? `מעכשיו פגישות נקבעות עם ${name}` : "מעכשיו פגישות נקבעות עם מי שקובע אותן" };
+  });
+}
+
+/** Who gets every new client by default. Without one, new clients are spread among the agents. */
+export async function setLeadOwnerAction(userId: string | null): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("lists.manage");
+    let name = "";
+    if (userId) {
+      const p = await prisma.user.findFirst({ where: { id: String(userId), active: true, deletedAt: null }, select: { id: true, name: true } });
+      if (!p) throw new ActionError("המשתמש שנבחר לא פעיל");
+      name = p.name;
+    }
+    await setDefaultLeadOwner(userId ? String(userId) : null);
+    await record(u, "lead owner", { userId: userId ?? null });
+    refresh();
+    return { message: name ? `מעכשיו לקוחות חדשים משויכים ל${name}` : "מעכשיו לקוחות חדשים מתחלקים בין הסוכנים" };
   });
 }
 

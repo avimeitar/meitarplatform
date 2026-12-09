@@ -3,7 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { Icon } from "@/components/Icon";
 import { ST, ST_ORDER } from "@/lib/crm/constants";
 import { getLists } from "@/lib/lists";
-import { fD } from "@/lib/crm/dates";
+import { fD, fT, wall } from "@/lib/crm/dates";
 import {
   createdRange,
   FILTER_KEYS,
@@ -152,6 +152,8 @@ export default async function LeadsPage({
       l.nextAt && l.status !== "won" && l.status !== "lost"
         ? l.nextAt.toISOString()
         : null,
+    created: createdText(l.createdAt),
+    createdIso: l.createdAt.toISOString(),
   }));
 
   const keep = (extra: Record<string, string | undefined>) => {
@@ -525,6 +527,11 @@ export default async function LeadsPage({
       </div>
     </section>
   );
+}
+
+/** When the client came in, in Israel time: "9.12.26 14:05". */
+function createdText(d: Date): string {
+  return `${fD(d)}.${String(wall(d).getFullYear()).slice(2)} ${fT(d)}`;
 }
 
 /** One filter: a visible name and its choices. A choice in the address that is not on the list is kept, so it shows as chosen. */
