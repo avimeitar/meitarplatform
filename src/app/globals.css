@@ -592,6 +592,8 @@ textarea:focus,.fld input:focus,.fld select:focus{outline:0;border-color:var(--b
 .opt.good .oi{background:var(--wa-50);color:var(--wa)}
 .opt.warn .oi{background:#FFF4DE;color:var(--amber)}
 .opt.bad .oi{background:#FDF0F2;color:var(--red)}
+.opt:disabled{opacity:.55;cursor:not-allowed}
+.opt:disabled:hover{border-color:var(--line);background:var(--surface)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chips button{min-height:48px;padding:0 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);font-size:var(--fs-2);font-weight:500}
 .chips button.on{border-color:var(--blue);background:var(--blue);color:#fff}
@@ -1251,4 +1253,5 @@ a.cev,a.mev{text-decoration:none}
 .wa-list li span{display:flex;flex-direction:column;min-width:0}
 .wa-list li small{color:var(--ink-3);font-size:var(--fs-1)}
 .wa-list li.done{background:var(--wa-50)}
+.wa-list li small.out{color:var(--red)}
 .wa-list .btn{flex:none}

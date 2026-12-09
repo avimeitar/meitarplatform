@@ -105,7 +105,22 @@ export function MultiPick({
       {open && (
         <div className="fmulti-pop" id={popId} role="group" aria-label={label}>
           {options.length > 10 && (
-            <input className="fmulti-q" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="חיפוש ברשימה" aria-label={`חיפוש ב${label}`} autoFocus />
+            <input
+              className="fmulti-q"
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter applies the choice, rather than sending the form with the one from before
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  close();
+                }
+              }}
+              placeholder="חיפוש ברשימה"
+              aria-label={`חיפוש ב${label}`}
+              autoFocus
+            />
           )}
           <div className="fmulti-list">
             {list.map(([v, l]) => (

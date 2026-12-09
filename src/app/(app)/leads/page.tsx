@@ -5,9 +5,13 @@ import { ST, ST_ORDER } from "@/lib/crm/constants";
 import { getLists } from "@/lib/lists";
 import { fD, fT, wall } from "@/lib/crm/dates";
 import {
+  ACT,
+  BC_ANY,
+  BCR,
   createdRange,
   FILTER_KEYS,
   leadsQuery,
+  many,
   MEETING,
   NEXT,
   SORTS,
@@ -39,6 +43,7 @@ import { formatPhone } from "@/lib/phone";
 import { can, requirePageUser } from "@/lib/session";
 import { LeadsTable, type ColumnSorts, type LeadRow } from "./LeadsTable";
 import { AutoSubmitForm } from "@/components/ui/AutoSubmitForm";
+import { MultiPick } from "@/components/ui/MultiPick";
 
 export const metadata = { title: "לקוחות" };
 
@@ -130,6 +135,21 @@ export default async function LeadsPage({
       where: { AND: [scope, { lostReason: { not: null } }] },
     }),
   ]);
+  // WhatsApp broadcasts, for "who got which": those who send them see the filter, and anyone with it in the address
+  const showBc = can(u, "whatsapp.send") || !!sp.bc || !!sp.bcr;
+  const broadcasts = showBc
+    ? await prisma.broadcast.findMany({
+        where: {
+          OR: [
+            { status: { not: "DRAFT" } },
+            ...(sp.bc && !BC_ANY[sp.bc] ? [{ id: sp.bc }] : []),
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 40,
+        select: { id: true, name: true, startedAt: true, confirmedAt: true, createdAt: true },
+      })
+    : [];
   // who can receive clients: only people who are still here
   const people = users
     .filter((p) => p.active && !p.deletedAt)
@@ -156,6 +176,8 @@ export default async function LeadsPage({
         : null,
     created: createdText(l.createdAt),
     createdIso: l.createdAt.toISOString(),
+    consent: l.consent,
+    optedOut: !!l.optOutAt,
   }));
 
   const keep = (extra: Record<string, string | undefined>) => {
@@ -211,7 +233,6 @@ export default async function LeadsPage({
     ...new Set([
       ...lists.sources,
       ...others.sort((x, y) => x.localeCompare(y, "he")),
-      ...(sp.source ? [sp.source] : []),
     ]),
   ];
   const reasons = [
@@ -326,12 +347,13 @@ export default async function LeadsPage({
                   {active && (
                     <input type="hidden" name="sv" value={active.id} />
                   )}
-                  <Pick
+                  <MultiPick
+                    key={`project:${sp.project ?? ""}`}
                     label="פרויקט"
                     name="project"
-                    value={sp.project}
+                    value={many(sp.project)}
+                    placeholder="כל הפרויקטים"
                     options={[
-                      ["", "כל הפרויקטים"],
                       ["none", "בלי פרויקט"],
                       ...projects.map(
                         (p) =>
@@ -342,31 +364,30 @@ export default async function LeadsPage({
                       ),
                     ]}
                   />
-                  <Pick
+                  <MultiPick
+                    key={`source:${sp.source ?? ""}`}
                     label="מקור הגעה"
                     name="source"
-                    value={sp.source}
-                    options={[
-                      ["", "כל המקורות"],
-                      ...sources.map((x) => [x, x] as [string, string]),
-                    ]}
+                    value={many(sp.source)}
+                    placeholder="כל המקורות"
+                    options={sources.map((x) => [x, x] as [string, string])}
                   />
-                  <Pick
+                  <MultiPick
+                    key={`status:${sp.status ?? ""}`}
                     label="סטטוס"
                     name="status"
-                    value={sp.status}
-                    options={[
-                      ["", "כל הסטטוסים"],
-                      ...ST_ORDER.map((x) => [x, ST[x].l] as [string, string]),
-                    ]}
+                    value={many(sp.status)}
+                    placeholder="כל הסטטוסים"
+                    options={ST_ORDER.map((x) => [x, ST[x].l] as [string, string])}
                   />
                   {manager && (
-                    <Pick
+                    <MultiPick
+                      key={`owner:${sp.owner ?? ""}`}
                       label="מנהל לקוח"
                       name="owner"
-                      value={sp.owner}
+                      value={many(sp.owner)}
+                      placeholder="כל הצוות"
                       options={[
-                        ["", "כל הצוות"],
                         ["none", "לא שויכו"],
                         ...owners.map(
                           (p) => [p.id, p.name] as [string, string],
@@ -400,6 +421,12 @@ export default async function LeadsPage({
                       </label>
                     </>
                   )}
+                  <Pick
+                    label="פעילות אחרונה"
+                    name="act"
+                    value={sp.act}
+                    options={[["", "בכל זמן"], ...Object.entries(ACT)]}
+                  />
                   <Pick
                     label="מתי לחזור"
                     name="next"
@@ -444,6 +471,32 @@ export default async function LeadsPage({
                     value={sp.consent}
                     options={[["", "הכול"], ...Object.entries(YES_NO)]}
                   />
+                  {showBc && (
+                    <Pick
+                      label="דיוור וואטסאפ"
+                      name="bc"
+                      value={sp.bc}
+                      options={[
+                        ["", "בלי קשר לדיוורים"],
+                        ...Object.entries(BC_ANY),
+                        ...broadcasts.map(
+                          (b) =>
+                            [
+                              b.id,
+                              `${b.name} (${fD(b.startedAt ?? b.confirmedAt ?? b.createdAt)})`,
+                            ] as [string, string],
+                        ),
+                      ]}
+                    />
+                  )}
+                  {showBc && sp.bc !== "none" && (
+                    <Pick
+                      label={sp.bc && !BC_ANY[sp.bc] ? "מה קרה בדיוור הזה" : "תוצאה בדיוור"}
+                      name="bcr"
+                      value={sp.bcr}
+                      options={[["", "הכול"], ...Object.entries(BCR)]}
+                    />
+                  )}
                   <Pick
                     label="אימייל"
                     name="email"
@@ -517,6 +570,7 @@ export default async function LeadsPage({
               canEdit: can(u, "leads.edit"),
               canAssign: can(u, "leads.assign"),
               canArchive: can(u, "archive.manage"),
+              canBroadcast: can(u, "whatsapp.send"),
             }}
             total={total}
             filter={{ ...current, ...(q ? { q } : {}) }}
