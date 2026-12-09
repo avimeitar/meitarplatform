@@ -276,17 +276,28 @@
 .wa-setup code,.link-box code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;direction:ltr;unicode-bidi:isolate}
 .wa-words{display:flex;flex-wrap:wrap;gap:6px}
 .wa-hours{display:grid;grid-template-columns:auto 1fr 1fr;gap:8px 10px;align-items:center;font-size:var(--fs-1)}
-.wa-hours input{height:36px;padding:0 8px;border:1px solid var(--field-line);border-radius:8px;font-family:var(--num)}
-
-/* ---------- Client card ---------- */
-.wa-chan{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
-.wa-mini{display:flex;flex-direction:column;gap:6px;max-height:300px;margin-bottom:12px;padding:12px;border-radius:12px;background:#F6F7FA;overflow:auto}
-.wa-mini .bubble{font-size:var(--fs-1)}
-.optout-box{display:flex;flex-direction:column;gap:6px}
-.optout-box small{color:var(--ink-3);font-size:12px;font-weight:400}
-.btn .wa-un{background:#fff;color:var(--wa)}
-.opt.off-opt{opacity:.6;cursor:not-allowed}
-.opt.off-opt:hover{border-color:var(--line);background:var(--surface)}
+.wa-hours select{width:100%;min-width:0;height:36px;padding:0 8px;border:1px solid var(--field-line);border-radius:8px;background:var(--surface);font-family:var(--num)}
+.wa-fri{display:inline-flex;align-items:center;gap:6px}
+.wa-fri input{width:16px;height:16px}
+.wa-conn .panel form > .fld{margin-top:14px}
+.wa-conn textarea{width:100%;padding:10px 12px;border:1px solid var(--field-line);border-radius:10px;background:var(--surface);font:inherit;line-height:1.5;resize:vertical}
+.wa-setup .wa-st{flex:none}
+.wa-setup li.todo svg{color:var(--ink-3)}
+.wa-setup small code{word-break:break-all}
+.wa-test{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin-top:12px}
+.wa-test .fld{flex:1 1 200px}
+.wa-test .wa-test-text{flex:2 1 280px}
+.wa-test .btn{flex:none}
+.wa-test > .link{align-self:center}
+.wa-test .fld small{min-height:0}
+.wa-vals{margin-top:12px;padding:0 12px;border:1px solid var(--line-soft);border-radius:10px}
+.wa-vals > summary{display:flex;align-items:center;min-height:42px;cursor:pointer;font-weight:500;color:var(--blue-ink)}
+.wa-vals[open]{padding-bottom:12px}
+.wa-vals dl{display:grid;gap:10px;margin:4px 0 0}
+.wa-vals dl div{display:grid;gap:4px}
+.wa-vals dt{font-size:var(--fs-1);font-weight:500;color:var(--ink-2)}
+.wa-vals dd{display:flex;align-items:center;gap:8px;margin:0}
+.wa-vals code{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#FAFBFD;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;direction:ltr;text-align:left;overflow-wrap:anywhere}
 
 /* ---------- Narrow screens ---------- */
 @media (max-width:1100px){

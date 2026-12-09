@@ -130,6 +130,12 @@ export async function apiMedia(cfg: WaConfig, mediaId: string): Promise<{ body: 
 
 export type PhoneInfo = { display_phone_number?: string; verified_name?: string; quality_rating?: string; messaging_limit_tier?: string; name_status?: string; status?: string };
 
+/** Meta sends the webhook only for WhatsApp accounts the app is subscribed to. Asking again does no harm. */
+export async function apiSubscribeApp(cfg: WaConfig): Promise<void> {
+  if (cfg.fake) return;
+  await call<{ success?: boolean }>(cfg, `${cfg.wabaId}/subscribed_apps`, { method: "POST" });
+}
+
 export async function apiPhoneInfo(cfg: WaConfig): Promise<PhoneInfo> {
   if (cfg.fake) return { display_phone_number: "+972 73-000-0000", verified_name: "מיתר נדל״ן והשקעות (בדיקה)", quality_rating: "GREEN", messaging_limit_tier: "TIER_1K", status: "CONNECTED" };
   return call<PhoneInfo>(cfg, cfg.phoneId, { query: { fields: "display_phone_number,verified_name,quality_rating,messaging_limit_tier,name_status,status" } });

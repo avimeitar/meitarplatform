@@ -8,7 +8,7 @@ import { prisma } from "@/lib/db";
 import { leadScope } from "@/lib/crm/views";
 import { formatPhone, normalizePhone, waDigits } from "@/lib/phone";
 import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
-import { apiSendTemplate, WaApiError } from "@/lib/whatsapp/api";
+import { apiSendTemplate, apiSubscribeApp, WaApiError } from "@/lib/whatsapp/api";
 import {
   CANCEL_MS,
   cancelBroadcast,
@@ -339,10 +339,16 @@ export async function checkConnectionAction(): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser();
     if (!can(u, "whatsapp.send") && !can(u, "whatsapp.templates") && !can(u, "settings.manage")) throw new ActionError("אין לך הרשאה לפעולה הזו");
-    requireConfig();
+    const cfg = requireConfig();
     const p = await refreshPhone();
     refresh();
     if (p.error) throw new ActionError(`החיבור לא עובד: ${p.error}`);
+    // and make sure the clients' messages reach the system
+    try {
+      await apiSubscribeApp(cfg);
+    } catch (e) {
+      throw new ActionError(`המספר מחובר, אבל ההרשמה לעדכונים מ-Meta נכשלה: ${waErrorInfo(e instanceof WaApiError ? e.code : null, e instanceof Error ? e.message : null).text}`);
+    }
     return { message: "החיבור ל-Meta תקין" };
   });
 }
