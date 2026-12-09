@@ -182,6 +182,7 @@ model Project {
   leads     Lead[]
   meetings  Meeting[]
   inquiries Inquiry[]
+  campaigns MetaCampaign[]
 }
 
 model Lead {
@@ -210,6 +211,7 @@ model Lead {
   tasks       Task[]
   inquiries   Inquiry[]
   assignments LeadAssignment[]
+  metaEvents  MetaEvent[]
 
   @@index([status])
   @@index([ownerId])
@@ -230,9 +232,13 @@ model Inquiry {
   payload    Json?
   // imported inquiries: importing the same file again doesn't add them twice
   externalId String?  @unique
+  /// Facebook and Instagram Lead Ads: the campaign and the ad that brought it
+  metaCampaignId String?
+  metaAdId       String?
   createdAt  DateTime @default(now())
 
   @@index([leadId])
+  @@index([metaCampaignId])
 }
 
 model Activity {
@@ -588,4 +594,134 @@ model SavedView {
 
   @@index([createdById])
   @@index([forUserId])
+}
+
+// ---------------------------------------------------------------- Meta campaigns, and the results sent back to Meta
+
+/// An ad account the system manages through the ads connection (see src/lib/metaAds.ts).
+model MetaAdAccount {
+  /// "act_<number>"
+  id         String         @id
+  name       String
+  currency   String         @default("ILS")
+  timezone   String?
+  /// Meta's account_status: 1 active, 2 disabled, 3 unsettled, 7 pending review, 9 in grace period, 101 closed
+  status     Int            @default(1)
+  business   String?
+  /// new campaigns are built in this account
+  isDefault  Boolean        @default(false)
+  /// false: the connection no longer reaches it (its campaigns stay, for their history)
+  active     Boolean        @default(true)
+  lastSyncAt DateTime?
+  lastError  String?
+  createdAt  DateTime       @default(now())
+  campaigns  MetaCampaign[]
+}
+
+/// A campaign in one of the ad accounts: built here with the wizard, or found when syncing (built in Ads Manager).
+model MetaCampaign {
+  /// the campaign's id on Facebook
+  id             String        @id
+  accountId      String
+  account        MetaAdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name           String
+  objective      String?
+  /// what was set: ACTIVE | PAUSED | DELETED | ARCHIVED
+  status         String
+  /// what Meta does with it: ACTIVE, PAUSED, IN_PROCESS, WITH_ISSUES, ...
+  effective      String?
+  /// in the account currency's smallest unit (agorot for shekels)
+  dailyBudget    Int?
+  lifetimeBudget Int?
+  projectId      String?
+  project        Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  /// built here: by whom, its ad set, lead form, page and performance goal
+  builtById      String?
+  adsetId        String?
+  formId         String?
+  pageId         String?
+  goal           String?
+  /// went live from here, after a manager approved it
+  publishedAt    DateTime?
+  publishedById  String?
+  startAt        DateTime?
+  endAt          DateTime?
+  metaCreatedAt  DateTime?
+  syncedAt       DateTime?
+  createdAt      DateTime      @default(now())
+  ads            MetaAd[]
+
+  @@index([accountId])
+  @@index([projectId])
+}
+
+/// An ad, and what it shows (for the screens).
+model MetaAd {
+  /// the ad's id on Facebook
+  id         String       @id
+  campaignId String
+  campaign   MetaCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  adsetId    String?
+  name       String
+  status     String
+  effective  String?
+  creativeId String?
+  /// a picture, or a video's thumbnail
+  thumb      String?
+  body       String?
+  title      String?
+  syncedAt   DateTime?
+  createdAt  DateTime     @default(now())
+
+  @@index([campaignId])
+}
+
+/// One day of one ad, from Meta's numbers. Money in the account currency's smallest unit.
+model MetaAdDay {
+  adId        String
+  /// the day, in the ad account's time zone
+  date        DateTime @db.Date
+  campaignId  String
+  accountId   String
+  spend       Int      @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  /// leads as Meta counts them
+  leads       Int      @default(0)
+
+  @@id([adId, date])
+  @@index([campaignId, date])
+  @@index([accountId, date])
+}
+
+/// A client's stage, sent back to Meta (Conversions API for CRM), so campaigns learn which leads become meetings and deals.
+/// One row per Facebook lead and stage: each stage is sent once. Rows wait a few minutes, so "ביטול הפעולה" removes them.
+model MetaEvent {
+  id         String    @id @default(cuid())
+  leadId     String
+  lead       Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// the Facebook lead id (Lead Ads) the stage is about
+  metaLeadId String
+  /// lead | process | meet | held | follow | won | noans | lost | junk
+  stage      String
+  /// on "lead" only: the client's status when this Facebook lead came in (a client who filled another form)
+  baseline   String?
+  /// when the client reached the stage
+  eventTime  DateTime
+  sendAfter  DateTime
+  /// pending | sending | sent | skipped | failed | expired
+  status     String    @default("pending")
+  /// the name Meta got
+  eventName  String?
+  attempts   Int       @default(0)
+  lockedAt   DateTime?
+  sentAt     DateTime?
+  error      String?
+  /// Meta's fbtrace_id, for support
+  trace      String?
+  createdAt  DateTime  @default(now())
+
+  @@unique([metaLeadId, stage])
+  @@index([status, sendAfter])
+  @@index([leadId])
 }

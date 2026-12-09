@@ -16,7 +16,7 @@ d("CRM rules on a real database", () => {
     ({ prisma } = await import("@/lib/db"));
     crm = await import("@/lib/crm/service");
     undo = await import("@/lib/undo");
-    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "PushSubscription", "ArchiveRecord", "ArchiveBatch", "MetaForm", "MetaPage", "MetaInvite", "MetaLead", "SourceCode", "SavedView", "session", "account", "user", "Role" CASCADE');
+    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "PushSubscription", "ArchiveRecord", "ArchiveBatch", "MetaForm", "MetaPage", "MetaInvite", "MetaLead", "MetaEvent", "MetaAdDay", "MetaAd", "MetaCampaign", "MetaAdAccount", "SourceCode", "SavedView", "session", "account", "user", "Role" CASCADE');
     const role = await prisma.role.create({ data: { key: "agent", name: "סוכן", permissions: ["leads.view_all", "leads.create", "leads.edit"] } });
     const u = await prisma.user.create({ data: { id: "u-test", name: "סוכנת בדיקה", email: "t@users.meitar.invalid", roleId: role.id, autoAssign: true } });
     by = { id: u.id, name: u.name };
@@ -458,6 +458,187 @@ d("CRM rules on a real database", () => {
       expect(await prisma.lead.count({ where: { phone: { in: ["+972500000951", "+972500000953"] } } })).toBe(0);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("conversion leads: each stage of a client from a lead ad goes back to Meta once, after the time to undo, and the campaign's numbers add up", async () => {
+    process.env.BETTER_AUTH_SECRET ||= "test-secret-for-meta-0123456789";
+    process.env.META_APP_ID = "1234";
+    process.env.META_APP_SECRET = "app-secret";
+    const meta = await import("@/lib/meta");
+    const leads = await import("@/lib/metaLeads");
+    const capi = await import("@/lib/metaCapi");
+    const report = await import("@/lib/campaignReport");
+    await prisma.metaEvent.deleteMany({});
+    await prisma.setting.deleteMany({ where: { key: { in: ["meta.capi", "meta.capi.state"] } } });
+    const t = Date.now() % 1_000_000;
+    const project = await prisma.project.create({ data: { name: `רעננה קמפיין ${t}`, fullName: "רעננה", place: "" } });
+    const page = await prisma.metaPage.create({ data: { id: "444", name: "מיתר קמפיינים", token: meta.sealToken("PAGE-TOKEN-4") } });
+    await prisma.metaAdAccount.create({ data: { id: "act_777", name: "מיתר", isDefault: true } });
+    const CAMPAIGN = "120200000000000001";
+    const AD = "120200000000000002";
+    await prisma.metaCampaign.create({ data: { id: CAMPAIGN, accountId: "act_777", name: "רעננה | לידים", status: "ACTIVE", projectId: project.id, builtById: by.id, formId: "888", pageId: "444" } });
+    await prisma.metaAd.create({ data: { id: AD, campaignId: CAMPAIGN, name: "מודעה 1", status: "ACTIVE" } });
+
+    // Meta: the form's name, the token and the dataset, and the events, kept as they were sent
+    const sent: { proof: boolean; data: string; test: string | null }[] = [];
+    const ok = (trace: string) => new Response(JSON.stringify({ events_received: 1, fbtrace_id: trace }));
+    let reply: (data: string) => Response = () => ok("TRACE");
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const path = url.pathname.replace(/^\/v\d+\.\d+\//, "");
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+      // a token made in Events Manager belongs to another app: debug_token says so
+      if (path === "debug_token") return json({ data: { is_valid: true, app_id: "5555", type: "SYSTEM_USER" } });
+      if (path === "888") return json({ name: "טופס רעננה" });
+      if (path === "9900001") return url.searchParams.has("appsecret_proof") ? json({ error: { message: "proof of another app", code: 100 } }, 400) : json({ id: "9900001", name: "Meitar CRM" });
+      if (path === "9900001/events") {
+        const body = new URLSearchParams(String(init?.body ?? ""));
+        sent.push({ proof: body.has("appsecret_proof"), data: body.get("data") ?? "", test: body.get("test_event_code") });
+        return reply(body.get("data") ?? "");
+      }
+      return json({ error: { message: `unexpected ${path}`, code: 100 } }, 400);
+    });
+    const fbLead = (id: string, phone: string, name: string, ago: number, email?: string): import("@/lib/meta").MetaLead => ({
+      id,
+      form_id: "888",
+      created_time: new Date(Date.now() - ago).toISOString(),
+      field_data: [{ name: "full_name", values: [name] }, { name: "phone_number", values: [phone] }, ...(email ? [{ name: "email", values: [email] }] : [])],
+      campaign_id: CAMPAIGN,
+      campaign_name: "רעננה | לידים",
+      ad_id: AD,
+      platform: "fb",
+    });
+    const events = (where: { leadId?: string; metaLeadId?: string }) => prisma.metaEvent.findMany({ where, orderBy: [{ eventTime: "asc" }, { stage: "asc" }] });
+    const soon = (ms = 200_000) => new Date(Date.now() + ms);
+
+    try {
+      // a lead from the campaign: it goes to the campaign's project, knows the campaign and the ad, and its "Lead" waits
+      const LEAD = "1234567890123456789"; // longer than a JavaScript number holds
+      const first = fbLead(LEAD, "+972500000971", "מיכל מהקמפיין", 3600_000, "Michal@Example.com");
+      expect(await leads.takeMetaLead(meta.metaConfig()!, page, LEAD, first)).toBe("created");
+      const michal = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000971" }, include: { inquiries: true } });
+      expect(michal.projectId).toBe(project.id);
+      expect(michal.inquiries[0]).toMatchObject({ metaCampaignId: CAMPAIGN, metaAdId: AD, externalId: `meta:${LEAD}` });
+      expect((await events({ leadId: michal.id })).map((e) => [e.stage, e.status, e.eventTime.getTime()])).toEqual([["lead", "pending", Date.parse(first.created_time!)]]);
+
+      // a meeting is booked: "Contacted" and "Meeting Scheduled" come with it, and undoing it takes them back
+      const start = new Date(Date.now() + 2 * 86400_000);
+      const book = () => undo.withUndo(by.id, "book", (tx, rec) => crm.bookMeeting(tx, rec, michal.id, by, { start, place: "משרד", direct: true }));
+      const booked = await book();
+      expect((await events({ leadId: michal.id })).map((e) => e.stage).sort()).toEqual(["lead", "meet", "process"]);
+      expect((await undo.undo(by.id, booked.undoId!)).ok).toBe(true);
+      expect((await events({ leadId: michal.id })).map((e) => e.stage)).toEqual(["lead"]);
+      await book();
+
+      // nothing is sent while sending is off
+      expect(await capi.sendDue(soon())).toEqual({ sent: 0, failed: 0, retry: 0, off: true });
+      // the CRM's dataset, with a token from Events Manager: it is another app's, so no appsecret_proof goes with it
+      expect(await capi.saveCapi({ enabled: true, datasetId: "9900001", token: "EAAB" + "x".repeat(40), clearToken: false })).toEqual({ datasetName: "Meitar CRM", warning: null });
+      expect(await capi.capiDatasetId()).toBe("9900001");
+      // within the time to undo, nothing is due
+      expect((await capi.sendDue(new Date())).sent).toBe(0);
+      expect(sent).toEqual([]);
+
+      // after it: one request, the oldest first, the lead id as a number, the phone and email hashed
+      expect(await capi.sendDue(soon())).toEqual({ sent: 3, failed: 0, retry: 0, off: false });
+      expect(sent.length).toBe(1);
+      expect(sent[0]).toMatchObject({ proof: false, test: null });
+      expect(sent[0].data).toContain(`"lead_id":${LEAD},`);
+      const got = JSON.parse(sent[0].data) as { event_name: string; event_time: number; action_source: string; custom_data: unknown; user_data: { ph?: string[]; em?: string[] } }[];
+      expect(got[0].event_name).toBe("Lead");
+      expect(got.map((e) => e.event_name).sort()).toEqual(["Contacted", "Lead", "Meeting Scheduled"]);
+      expect(got[0].event_time).toBe(Math.floor(Date.parse(first.created_time!) / 1000));
+      expect(got.every((e) => e.action_source === "system_generated")).toBe(true);
+      expect(got[0].custom_data).toEqual({ event_source: "crm", lead_event_source: "Meitar CRM" });
+      expect(got[0].user_data.ph).toEqual([capi.phoneHash("+972500000971")]);
+      expect(got[0].user_data.em).toEqual([capi.emailHash("michal@example.com")]);
+      expect((await events({ leadId: michal.id })).every((e) => e.status === "sent" && e.trace === "TRACE" && e.sentAt)).toBe(true);
+      expect((await capi.capiSettings()).lastSentAt).not.toBeNull();
+      // sent once: the next round has nothing more
+      expect((await capi.sendDue(soon(400_000))).sent).toBe(0);
+      expect(sent.length).toBe(1);
+
+      // the meeting takes place: only the new stage is queued
+      const m = await prisma.meeting.findFirstOrThrow({ where: { leadId: michal.id, status: "set" } });
+      await undo.withUndo(by.id, "held", (tx, rec) => crm.setMeetingStatus(tx, rec, m.id, "held", by));
+      expect((await events({ leadId: michal.id })).filter((e) => e.status === "pending").map((e) => e.stage)).toEqual(["held"]);
+
+      // another client, whose lead Meta refuses: the batch is sent again one by one, and only that event fails
+      const ROI = "99887766";
+      expect(await leads.takeMetaLead(meta.metaConfig()!, page, ROI, fbLead(ROI, "+972500000972", "רועי", 1800_000))).toBe("created");
+      const roi = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000972" } });
+      reply = (data) => (data.includes(`"lead_id":${ROI},`) ? new Response(JSON.stringify({ error: { message: "Invalid parameter", code: 100, fbtrace_id: "BAD" } }), { status: 400 }) : ok("OK2"));
+      expect(await capi.sendDue(soon())).toEqual({ sent: 1, failed: 1, retry: 0, off: false });
+      expect(sent.length).toBe(1 + 3);
+      expect((await events({ leadId: roi.id }))[0]).toMatchObject({ stage: "lead", status: "failed", error: "Invalid parameter", trace: "BAD" });
+      expect((await events({ leadId: michal.id })).find((e) => e.stage === "held")).toMatchObject({ status: "sent", trace: "OK2" });
+
+      // Facebook not answering: it waits and is tried again later, then goes
+      await undo.withUndo(by.id, "won", (tx, rec) => crm.setLeadStatus(tx, rec, michal.id, "won", by.id));
+      reply = () => new Response(JSON.stringify({ error: { message: "Service temporarily unavailable", code: 2 } }), { status: 503 });
+      const at = soon();
+      expect(await capi.sendDue(at)).toEqual({ sent: 0, failed: 0, retry: 1, off: false });
+      const won = await prisma.metaEvent.findUniqueOrThrow({ where: { metaLeadId_stage: { metaLeadId: LEAD, stage: "won" } } });
+      expect(won).toMatchObject({ status: "pending", attempts: 1, error: "Service temporarily unavailable" });
+      expect(won.sendAfter.getTime()).toBe(at.getTime() + 2 * 60_000);
+      reply = () => ok("OK3");
+      expect((await capi.sendDue(new Date(at.getTime() + 60_000))).sent).toBe(0);
+      expect((await capi.sendDue(new Date(at.getTime() + 3 * 60_000))).sent).toBe(1);
+      // a deal skips the follow-up stage
+      expect((await events({ leadId: michal.id })).map((e) => e.stage).sort()).toEqual(["held", "lead", "meet", "process", "won"]);
+
+      // a client already known fills another form: Meta isn't told this lead got them as far as they already were
+      await undo.withUndo(by.id, "process", (tx, rec) => crm.setLeadStatus(tx, rec, roi.id, "process", by.id));
+      const ROI2 = "99887767";
+      expect(await leads.takeMetaLead(meta.metaConfig()!, page, ROI2, fbLead(ROI2, "+972500000972", "רועי", 60_000))).toBe("merged");
+      expect((await prisma.metaEvent.findUniqueOrThrow({ where: { metaLeadId_stage: { metaLeadId: ROI2, stage: "lead" } } })).baseline).toBe("process");
+      await undo.withUndo(by.id, "held", (tx, rec) => crm.setLeadStatus(tx, rec, roi.id, "held", by.id));
+      expect((await events({ metaLeadId: ROI2 })).map((e) => e.stage).sort()).toEqual(["held", "lead", "meet"]);
+
+      // ״not relevant״ with a reason marked as junk in the lists is "Junk Lead"
+      const lists = await import("@/lib/lists");
+      const junk = (await lists.junkReasons())[0];
+      expect(junk).toBeTruthy();
+      await undo.withUndo(by.id, "lost", (tx, rec) => crm.setLeadStatus(tx, rec, roi.id, "lost", by.id, { reason: junk }));
+      expect((await events({ metaLeadId: ROI2 })).map((e) => e.stage)).toContain("junk");
+      await undo.withUndo(by.id, "held", (tx, rec) => crm.setLeadStatus(tx, rec, roi.id, "held", by.id));
+
+      // a stage older than Meta takes is never sent; a token that stopped working stops the round and says why
+      await prisma.metaEvent.create({ data: { leadId: roi.id, metaLeadId: "55555", stage: "lead", eventTime: new Date(Date.now() - 8 * 86400_000), sendAfter: new Date(Date.now() - 8 * 86400_000) } });
+      reply = () => new Response(JSON.stringify({ error: { message: "Error validating access token", code: 190 } }), { status: 400 });
+      const stopped = await capi.sendDue(soon());
+      expect(stopped.sent).toBe(0);
+      expect(stopped.retry).toBeGreaterThan(0);
+      expect((await prisma.metaEvent.findUniqueOrThrow({ where: { metaLeadId_stage: { metaLeadId: "55555", stage: "lead" } } })).status).toBe("expired");
+      expect((await capi.capiSettings()).lastError).toBeTruthy();
+      reply = () => ok("OK4");
+
+      // a test event: with the code from Events Manager, about the latest Facebook lead
+      expect(await capi.sendTest("TEST123")).toEqual({ received: 1, trace: "OK4", real: true });
+      expect(sent.at(-1)).toMatchObject({ test: "TEST123" });
+      expect(sent.at(-1)?.data).toContain(`"lead_id":${ROI2},`);
+
+      // the campaign's numbers: what Meta spent and counted, next to what happened to its clients here
+      const today = new Date(`${report.dayKey(new Date())}T00:00:00Z`);
+      const yesterday = new Date(today.getTime() - 86400_000);
+      await prisma.metaAdDay.createMany({
+        data: [
+          { adId: AD, date: yesterday, campaignId: CAMPAIGN, accountId: "act_777", spend: 10000, impressions: 3000, clicks: 40, leads: 2 },
+          { adId: AD, date: today, campaignId: CAMPAIGN, accountId: "act_777", spend: 12550, impressions: 3500, clicks: 51, leads: 1 },
+        ],
+      });
+      const range = report.rangeOf("30");
+      const n = (await report.campaignNumbers(range)).by.get(CAMPAIGN)!;
+      expect(n).toEqual({ spend: 22550, impressions: 6500, clicks: 91, metaLeads: 3, leads: 2, meetings: 2, held: 2, won: 1, lost: 0 });
+      const d = await report.campaignDetail(CAMPAIGN, range);
+      expect(d.total).toEqual(n);
+      expect(d.byAd.get(AD)).toEqual(n);
+      expect(d.days.get(report.dayKey(new Date()))).toEqual({ spend: 12550, metaLeads: 1, leads: 2 });
+      expect(d.days.get(yesterday.toISOString().slice(0, 10))).toMatchObject({ spend: 10000, metaLeads: 2 });
+    } finally {
+      vi.unstubAllGlobals();
+      await prisma.setting.deleteMany({ where: { key: { in: ["meta.capi", "meta.capi.state"] } } });
     }
   });
 

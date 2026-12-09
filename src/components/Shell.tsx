@@ -46,6 +46,10 @@ const NAV: { group: string; items: NavItem[] }[] = [
     ],
   },
   {
+    group: "שיווק",
+    items: [{ href: "/campaigns", label: "קמפיינים", icon: "mega", need: ["campaigns.manage"] }],
+  },
+  {
     group: "הגדרות",
     items: [
       { href: "/users", label: "משתמשים", icon: "users", need: ["users.manage"] },

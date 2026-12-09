@@ -5,6 +5,7 @@ import { createOrMergeLead } from "./crm/service";
 import { prisma } from "./db";
 import { mapLeadFields, NO_NAME } from "./intake";
 import { fetchLead, formLeads, graph, leadFields, MetaError, metaConfig, openToken, pageForms, type MetaConfig, type MetaLead } from "./meta";
+import { queueLead } from "./metaStages";
 import { Recorder } from "./undo";
 
 type PageRow = { id: string; name: string; token: string; supplier?: string | null; source?: string | null; projectId?: string | null };
@@ -45,6 +46,10 @@ export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: st
   const form = lead.form_id ? await ensureForm(cfg, page, lead.form_id, token) : null;
   const answers = leadFields(lead);
   const mapped = mapLeadFields(answers);
+  const campaignId = lead.campaign_id && /^\d+$/.test(lead.campaign_id) ? lead.campaign_id : null;
+  const adId = lead.ad_id && /^\d+$/.test(lead.ad_id) ? lead.ad_id : null;
+  // a campaign built here was built for a project
+  const campaign = campaignId ? await prisma.metaCampaign.findUnique({ where: { id: campaignId }, select: { projectId: true } }) : null;
   if (!mapped.ok) {
     await prisma.metaPage.update({ where: { id: page.id }, data: { lastError: `ליד בלי טלפון תקין בטופס ״${form?.name ?? ""}״ לא נקלט` } });
     return "skipped";
@@ -56,12 +61,14 @@ export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: st
     email: l.email,
     // a supplier's page comes in with the supplier's source; our own pages say Facebook or Instagram
     source: page.source || (lead.platform === "ig" ? "אינסטגרם" : "פייסבוק"),
-    projectId: await projectFor([form?.projectId, page.projectId], l.project),
+    projectId: await projectFor([campaign?.projectId, form?.projectId, page.projectId], l.project),
     owner: "default" as const,
     consent: l.consent,
     campaign: lead.campaign_name ?? l.campaign ?? null,
     page: form?.name ?? null,
     externalId: externalId(leadgenId),
+    metaCampaignId: campaignId,
+    metaAdId: adId,
     payload: {
       meta: {
         leadgen_id: leadgenId,
@@ -72,7 +79,9 @@ export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: st
         ad: lead.ad_name ?? null,
         ad_id: lead.ad_id ?? null,
         adset: lead.adset_name ?? null,
+        adset_id: lead.adset_id ?? null,
         campaign: lead.campaign_name ?? null,
+        campaign_id: campaignId,
         platform: lead.platform ?? null,
         organic: lead.is_organic ?? null,
         created_time: lead.created_time ?? null,
@@ -82,7 +91,14 @@ export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: st
   };
   let result: Awaited<ReturnType<typeof createOrMergeLead>>;
   try {
-    result = await prisma.$transaction((tx) => createOrMergeLead(tx, new Recorder(tx), input, null));
+    const at = lead.created_time && !Number.isNaN(Date.parse(lead.created_time)) ? new Date(lead.created_time) : new Date();
+    result = await prisma.$transaction(async (tx) => {
+      // a client we already know: how far they had got before this form, so Meta isn't told that this lead got them there
+      const before = await tx.lead.findUnique({ where: { phone: input.phone }, select: { status: true } });
+      const r = await createOrMergeLead(tx, new Recorder(tx), input, null);
+      await queueLead(tx, r.leadId, leadgenId, before?.status ?? null, at);
+      return r;
+    });
   } catch (e) {
     // the webhook and the safety net brought the same lead at the same moment
     if (isUnique(e)) return "seen";

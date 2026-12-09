@@ -4,7 +4,7 @@
 // Railway variables (set by whoever creates the Meta app; see docs/META_SETUP.md):
 //   META_APP_ID, META_APP_SECRET      the Meta app
 //   META_LOGIN_CONFIG_ID              a "Facebook Login for Business" configuration (optional: without it, permissions are asked by name)
-//   META_GRAPH_VERSION                optional, e.g. "v23.0"
+//   META_GRAPH_VERSION                optional, e.g. "v27.0" (Meta retires each Marketing API version about a year after it comes out)
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appBaseURL } from "./auth";
 
@@ -18,7 +18,20 @@ export function metaConfig(): MetaConfig | null {
   const appSecret = process.env.META_APP_SECRET?.trim();
   if (!appId || !appSecret) return null;
   const v = process.env.META_GRAPH_VERSION?.trim();
-  return { appId, appSecret, configId: process.env.META_LOGIN_CONFIG_ID?.trim() || null, graph: v && /^v\d+\.\d+$/.test(v) ? v : "v23.0" };
+  return { appId, appSecret, configId: process.env.META_LOGIN_CONFIG_ID?.trim() || null, graph: v && /^v\d+\.\d+$/.test(v) ? v : GRAPH_VERSION };
+}
+
+/** The Graph API version used unless META_GRAPH_VERSION says otherwise. v27.0 came out on November 4, 2026. */
+export const GRAPH_VERSION = "v27.0";
+
+/**
+ * Where the Graph API is. Always Facebook's, except in local tests, where META_GRAPH_URL can point at a stand-in
+ * on this machine (http://localhost:<port>); any other address is ignored.
+ */
+export function graphBase(): string {
+  const local = process.env.META_GRAPH_URL?.trim();
+  if (local && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(local)) return local;
+  return "https://graph.facebook.com";
 }
 
 /** The addresses Meta needs, to be entered in the app's settings. */
@@ -86,32 +99,91 @@ export function leadgenChanges(body: unknown): LeadgenChange[] {
 
 // ---------------------------------------------------------------- the Graph API
 
+/** What Meta says went wrong. message is the text meant for people when Meta gives one (error_user_msg). */
 export class MetaError extends Error {
   code: number | null;
-  constructor(message: string, code: number | null = null) {
+  subcode: number | null;
+  /** Meta's title for the person, when it gives one (error_user_title) */
+  title: string | null;
+  /** fbtrace_id, for Meta's support */
+  trace: string | null;
+  /** the HTTP status; 0 when Facebook could not be reached */
+  status: number;
+  constructor(message: string, code: number | null = null, more: { subcode?: number | null; title?: string | null; trace?: string | null; status?: number } = {}) {
     super(message);
     this.code = code;
+    this.subcode = more.subcode ?? null;
+    this.title = more.title ?? null;
+    this.trace = more.trace ?? null;
+    this.status = more.status ?? 0;
   }
 }
 
 const proof = (token: string, appSecret: string) => createHmac("sha256", appSecret).update(token).digest("hex");
 
-export async function graph<T>(cfg: MetaConfig, path: string, token: string | null, params: Record<string, string> = {}, method: "GET" | "POST" | "DELETE" = "GET"): Promise<T> {
-  const url = new URL(`https://graph.facebook.com/${cfg.graph}/${path.replace(/^\//, "")}`);
-  const q = new URLSearchParams(params);
+/** A parameter's value as Meta reads it: objects and lists as JSON, the rest as text. Empty values are left out. */
+export type GraphParams = Record<string, string | number | boolean | object | null | undefined>;
+function formOf(params: GraphParams): URLSearchParams {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null) continue;
+    q.set(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+  }
+  return q;
+}
+
+type MetaErrorBody = { message?: string; code?: number; error_subcode?: number; error_user_title?: string; error_user_msg?: string; fbtrace_id?: string };
+
+export function metaErrorOf(e: MetaErrorBody | null | undefined, status: number): MetaError {
+  const msg = e?.error_user_msg?.trim() || e?.message?.trim() || `Facebook answered ${status}`;
+  return new MetaError(msg, e?.code ?? null, { subcode: e?.error_subcode ?? null, title: e?.error_user_title?.trim() || null, trace: e?.fbtrace_id ?? null, status });
+}
+
+export type GraphOptions = {
+  /** false for a token of another app (for example one made in Events Manager): appsecret_proof is only for this app's tokens */
+  proof?: boolean;
+  timeout?: number;
+};
+
+export async function graph<T>(cfg: MetaConfig, path: string, token: string | null, params: GraphParams = {}, method: "GET" | "POST" | "DELETE" = "GET", opts: GraphOptions = {}): Promise<T> {
+  const url = new URL(`${graphBase()}/${cfg.graph}/${path.replace(/^\//, "")}`);
+  const q = formOf(params);
   if (token) {
     q.set("access_token", token);
-    q.set("appsecret_proof", proof(token, cfg.appSecret));
+    if (opts.proof !== false) q.set("appsecret_proof", proof(token, cfg.appSecret));
   }
+  const signal = AbortSignal.timeout(opts.timeout ?? 15_000);
   let res: Response;
-  if (method === "GET") {
-    url.search = q.toString();
-    res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-  } else {
-    res = await fetch(url, { method, body: q, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+  try {
+    if (method === "GET") {
+      url.search = q.toString();
+      res = await fetch(url, { cache: "no-store", signal });
+    } else {
+      res = await fetch(url, { method, body: q, cache: "no-store", signal });
+    }
+  } catch (e) {
+    throw new MetaError(e instanceof Error && e.name === "TimeoutError" ? "Facebook did not answer in time" : "Could not reach Facebook", null, { status: 0 });
   }
-  const data = (await res.json().catch(() => null)) as (T & { error?: { message?: string; code?: number } }) | null;
-  if (!res.ok || !data || data.error) throw new MetaError(data?.error?.message || `Facebook answered ${res.status}`, data?.error?.code ?? null);
+  const data = (await res.json().catch(() => null)) as (T & { error?: MetaErrorBody }) | null;
+  if (!res.ok || !data || data.error) throw metaErrorOf(data?.error, res.status);
+  return data;
+}
+
+/** A file to Meta (a video to an ad account), as multipart form data. */
+export async function graphUpload<T>(cfg: MetaConfig, path: string, token: string, fields: Record<string, string>, file: { field: string; blob: Blob; name: string }, opts: GraphOptions = {}): Promise<T> {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+  fd.set("access_token", token);
+  if (opts.proof !== false) fd.set("appsecret_proof", proof(token, cfg.appSecret));
+  fd.set(file.field, file.blob, file.name);
+  let res: Response;
+  try {
+    res = await fetch(`${graphBase()}/${cfg.graph}/${path.replace(/^\//, "")}`, { method: "POST", body: fd, cache: "no-store", signal: AbortSignal.timeout(opts.timeout ?? 300_000) });
+  } catch (e) {
+    throw new MetaError(e instanceof Error && e.name === "TimeoutError" ? "Facebook did not answer in time" : "Could not reach Facebook", null, { status: 0 });
+  }
+  const data = (await res.json().catch(() => null)) as (T & { error?: MetaErrorBody }) | null;
+  if (!res.ok || !data || data.error) throw metaErrorOf(data?.error, res.status);
   return data;
 }
 
@@ -121,6 +193,47 @@ export function loginUrl(cfg: MetaConfig, state: string): string {
   if (cfg.configId) q.set("config_id", cfg.configId);
   else q.set("scope", META_PERMISSIONS.join(","));
   return `https://www.facebook.com/${cfg.graph}/dialog/oauth?${q}`;
+}
+
+/**
+ * What the system asks for when an ad account is connected, to build and run campaigns: the ad accounts, the pages
+ * the ads run from (and their lead forms), and the business they belong to.
+ */
+export const ADS_PERMISSIONS = ["ads_management", "ads_read", "business_management", "pages_show_list", "pages_read_engagement", "pages_manage_ads", "pages_manage_metadata", "leads_retrieval"];
+
+/** Signing in to connect ad accounts: its own Login for Business configuration if there is one (META_ADS_CONFIG_ID), else the permissions by name. */
+export function adsLoginUrl(cfg: MetaConfig, state: string): string {
+  const q = new URLSearchParams({ client_id: cfg.appId, redirect_uri: metaUrls().callback, state, response_type: "code" });
+  const configId = process.env.META_ADS_CONFIG_ID?.trim();
+  if (configId) q.set("config_id", configId);
+  else q.set("scope", ADS_PERMISSIONS.join(","));
+  return `https://www.facebook.com/${cfg.graph}/dialog/oauth?${q}`;
+}
+
+/** The code from signing in → a token. A person's token is exchanged for one that lasts 60 days; a system user's token (Login for Business) is kept as it is. */
+export async function tokenFromLogin(cfg: MetaConfig, code: string): Promise<string> {
+  const short = await graph<{ access_token: string }>(cfg, "oauth/access_token", null, { client_id: cfg.appId, client_secret: cfg.appSecret, redirect_uri: metaUrls().callback, code });
+  try {
+    const long = await graph<{ access_token: string }>(cfg, "oauth/access_token", null, { grant_type: "fb_exchange_token", client_id: cfg.appId, client_secret: cfg.appSecret, fb_exchange_token: short.access_token });
+    return long.access_token || short.access_token;
+  } catch {
+    return short.access_token;
+  }
+}
+
+export type TokenInfo = { valid: boolean; appId: string | null; type: string | null; userId: string | null; expiresAt: Date | null; dataExpiresAt: Date | null; scopes: string[] };
+
+/** What a token is: whose app, whose, until when, with which permissions. Asked with the app's own token. */
+export async function tokenInfo(cfg: MetaConfig, token: string): Promise<TokenInfo> {
+  const r = await graph<{ data?: { is_valid?: boolean; app_id?: string; type?: string; user_id?: string; expires_at?: number; data_access_expires_at?: number; scopes?: string[] } }>(
+    cfg,
+    "debug_token",
+    null,
+    { input_token: token, access_token: `${cfg.appId}|${cfg.appSecret}` },
+  );
+  const d = r.data ?? {};
+  const at = (s?: number) => (s && s > 0 ? new Date(s * 1000) : null);
+  return { valid: !!d.is_valid, appId: d.app_id ?? null, type: d.type ?? null, userId: d.user_id ?? null, expiresAt: at(d.expires_at), dataExpiresAt: at(d.data_access_expires_at), scopes: d.scopes ?? [] };
 }
 
 export type LoginPages = { pages: { id: string; name: string; token: string }[]; listed: number; granted: number; loaded: number; failures: string[] };
@@ -185,7 +298,7 @@ export async function pagesFromLogin(cfg: MetaConfig, code: string): Promise<Log
 const PAGE_SCOPES = ["pages_show_list", "pages_manage_metadata", "leads_retrieval", "pages_read_engagement", "pages_manage_ads"];
 
 /** Leads from the page's forms reach this app's webhook. */
-export const subscribePage = (cfg: MetaConfig, pageId: string, token: string) => graph<{ success: boolean }>(cfg, `${pageId}/subscribed_apps`, token, { subscribed_fields: "leadgen" }, "POST");
+export const subscribePage = (cfg: MetaConfig, pageId: string, token: string, opts: GraphOptions = {}) => graph<{ success: boolean }>(cfg, `${pageId}/subscribed_apps`, token, { subscribed_fields: "leadgen" }, "POST", opts);
 export const unsubscribePage = (cfg: MetaConfig, pageId: string, token: string) => graph<{ success: boolean }>(cfg, `${pageId}/subscribed_apps`, token, {}, "DELETE");
 
 export type MetaLead = {
@@ -195,6 +308,7 @@ export type MetaLead = {
   form_id?: string;
   ad_id?: string;
   ad_name?: string;
+  adset_id?: string;
   adset_name?: string;
   campaign_id?: string;
   campaign_name?: string;
@@ -202,7 +316,7 @@ export type MetaLead = {
   is_organic?: boolean;
 };
 
-const LEAD_FIELDS = "id,created_time,field_data,form_id,ad_id,ad_name,adset_name,campaign_id,campaign_name,platform,is_organic";
+const LEAD_FIELDS = "id,created_time,field_data,form_id,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,platform,is_organic";
 const LEAD_FIELDS_MIN = "id,created_time,field_data,form_id,platform,is_organic";
 
 /** One lead's answers. The names of the ad and campaign need more access; without it, the answers alone. */
@@ -215,15 +329,18 @@ export async function fetchLead(cfg: MetaConfig, leadgenId: string, token: strin
   }
 }
 
-export async function pageForms(cfg: MetaConfig, pageId: string, token: string): Promise<{ id: string; name: string; status?: string }[]> {
+export async function pageForms(cfg: MetaConfig, pageId: string, token: string, opts: GraphOptions = {}): Promise<{ id: string; name: string; status?: string }[]> {
   const out: { id: string; name: string; status?: string }[] = [];
   let after: string | undefined;
   for (let i = 0; i < 20; i++) {
-    const r = await graph<{ data: { id: string; name: string; status?: string }[]; paging?: { cursors?: { after?: string }; next?: string } }>(cfg, `${pageId}/leadgen_forms`, token, {
-      fields: "id,name,status",
-      limit: "100",
-      ...(after ? { after } : {}),
-    });
+    const r = await graph<{ data: { id: string; name: string; status?: string }[]; paging?: { cursors?: { after?: string }; next?: string } }>(
+      cfg,
+      `${pageId}/leadgen_forms`,
+      token,
+      { fields: "id,name,status", limit: "100", ...(after ? { after } : {}) },
+      "GET",
+      opts,
+    );
     out.push(...r.data);
     after = r.paging?.next ? r.paging.cursors?.after : undefined;
     if (!after) break;

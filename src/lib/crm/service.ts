@@ -5,6 +5,7 @@ import type { Recorder } from "@/lib/undo";
 import { meetingClient, MS, OPEN_STATUSES, ST, taskState, type LeadStatus, type MeetingStatus, type TaskState } from "./constants";
 import { HOUR, WD, addDays, at, fD, fT, nextWorkday, relTime, sameDay, sod } from "./dates";
 import { getLists } from "@/lib/lists";
+import { queueStage } from "@/lib/metaStages";
 import { defaultLeadOwner } from "@/lib/settings";
 
 type By = { id: string; name: string };
@@ -71,6 +72,8 @@ export async function setLeadStatus(tx: Tx, rec: Recorder, leadId: string, st: L
     auto: opts.auto ?? null,
     userId: opts.auto ? null : by,
   });
+  // a client from a Facebook or Instagram lead form: the new stage goes back to Meta (see metaStages.ts)
+  await queueStage(tx, rec, leadId, st, reason);
   // a signed deal needs no more call-back reminders
   if (st === "won") await closeOpenTasks(tx, rec, leadId);
 }
@@ -147,6 +150,9 @@ export type NewLeadInput = {
   page?: string | null;
   payload?: unknown;
   externalId?: string | null;
+  /** Facebook and Instagram Lead Ads: the campaign and the ad that brought the lead */
+  metaCampaignId?: string | null;
+  metaAdId?: string | null;
 };
 
 /** Creates a lead, or adds the inquiry to the existing lead with the same phone number. */
@@ -157,7 +163,16 @@ export async function createOrMergeLead(
   by: By | null,
 ): Promise<{ leadId: string; duplicate: boolean; ownerName: string | null; ownerId: string | null }> {
   const existing = await tx.lead.findUnique({ where: { phone: input.phone }, include: { owner: { select: { name: true, active: true, deletedAt: true } } } });
-  const inquiry = { source: input.source, projectId: input.projectId ?? null, campaign: input.campaign ?? null, page: input.page ?? null, payload: (input.payload ?? undefined) as never, externalId: input.externalId ?? null };
+  const inquiry = {
+    source: input.source,
+    projectId: input.projectId ?? null,
+    campaign: input.campaign ?? null,
+    page: input.page ?? null,
+    payload: (input.payload ?? undefined) as never,
+    externalId: input.externalId ?? null,
+    metaCampaignId: input.metaCampaignId ?? null,
+    metaAdId: input.metaAdId ?? null,
+  };
   if (existing) {
     await lockLead(tx, existing.id);
     const iq = await tx.inquiry.create({ data: { leadId: existing.id, ...inquiry } });

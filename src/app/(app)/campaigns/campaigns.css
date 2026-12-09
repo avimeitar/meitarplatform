@@ -1,0 +1,207 @@
+/* Campaigns (/campaigns): the list, one campaign, the settings, and the new-campaign wizard. */
+/* Built on the shared design system (globals.css) and, for the numbers and charts, on reports.css. */
+
+/* ---------- shared ---------- */
+.cp .cp-back{margin-bottom:4px}
+.cp .cp-code{display:inline-block;direction:ltr;unicode-bidi:isolate;padding:0 6px;border-radius:6px;background:#EDF1F7;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}
+.cp .cp-line{margin-bottom:12px}
+.cp .cp-tip{background:var(--blue-50);color:var(--ink-2)}
+.cp .cp-tip svg{color:var(--blue-ink)}
+.cp .cp-ok{background:var(--wa-50);color:var(--wa)}
+.cp .cp-sync{margin-inline-start:auto;font-size:var(--fs-1)}
+.cp .cp-h3{margin:20px 0 8px;font-size:var(--fs-2)}
+.cp .cp-scroll{overflow-x:auto}
+/* a scroll box is also where hidden labels (.sr) are placed: otherwise they escape it and widen the page on a phone */
+.cp .cp-scroll,.cp .rp-scroll{position:relative}
+.cp .cp-sub{display:block;margin-top:2px;font-size:var(--fs-1);font-weight:400;color:var(--ink-3)}
+.cp .cp-more{margin:12px 0}
+.cp .cp-more summary{cursor:pointer;font-weight:600;color:var(--navy)}
+.cp .cp-more[open] summary{margin-bottom:10px}
+
+/* a label and its value, in two columns */
+.cp .cp-kv{display:grid;grid-template-columns:minmax(110px,auto) minmax(0,1fr);gap:8px 16px;margin:0}
+.cp .cp-kv dt{padding-top:2px;font-size:var(--fs-1);color:var(--ink-3)}
+.cp .cp-kv dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+
+/* first steps: an icon, a sentence, and the one thing to do */
+.cp .cp-start{display:flex;align-items:center;flex-wrap:wrap;gap:16px;margin-bottom:16px}
+.cp .cp-start > div{flex:1 1 280px}
+.cp .cp-start p{margin:4px 0 0}
+.cp .cp-start-ic{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:50%;background:var(--blue-50);color:var(--blue-ink)}
+.cp .cp-start-ic svg{width:22px;height:22px}
+
+/* ---------- the list ---------- */
+.cp .cp-table td{vertical-align:middle}
+.cp .cp-table td.cp-name{min-width:200px;white-space:normal}
+.cp .cp-table td.cp-name a{font-weight:600;color:var(--navy);text-decoration:none}
+.cp .cp-table td.cp-name a:hover{text-decoration:underline}
+.cp .cp-table tr.cp-off td{opacity:.62}
+.cp .cp-table td.cp-acts{text-align:end}
+.cp div.cp-acts{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+
+/* ---------- one campaign ---------- */
+.cp .cp-ready{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:16px;border-color:var(--blue-100);background:var(--blue-50)}
+.cp .cp-ready > div{flex:1 1 320px}
+.cp .cp-ready p{margin:4px 0 0}
+.cp .cp-grid{align-items:start}
+.cp .cp-days{display:flex;flex-direction:column;gap:18px}
+.cp .cp-leads-bars .pc-plot{height:110px}
+/* up to 90 days in a row: the gaps shrink as days are added, and a date is centred under its day (at the two ends, kept inside) */
+.cp .cp-days .pc-plot,.cp .cp-days .pc-x{gap:clamp(1px,calc(120px / var(--n)),6px)}
+.cp .cp-days .pc-x span{display:flex;justify-content:center;width:auto;margin:0;white-space:nowrap}
+.cp .cp-days .pc-x span.first{justify-content:flex-start}
+.cp .cp-days .pc-x span.last{justify-content:flex-end}
+
+.cp .cp-ads{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.cp .cp-ad{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px}
+.cp .cp-thumb{display:block;width:96px;height:96px;border-radius:10px;object-fit:cover;background:#EDF1F7}
+.cp .cp-nothumb{display:grid;place-items:center;color:var(--ink-3);background:#EDF1F7}
+.cp .cp-nothumb svg{width:24px;height:24px}
+.cp .cp-ad-body{display:flex;flex-direction:column;gap:6px;min-width:0}
+.cp .cp-ad-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.cp .cp-ad-head b{color:var(--navy);overflow-wrap:anywhere}
+.cp .cp-ad-head .st-pill{flex:none}
+.cp .cp-ad-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;margin:0;overflow:hidden;font-size:var(--fs-1);color:var(--ink-2);white-space:pre-line}
+.cp .cp-ad-nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:4px 0 0}
+.cp .cp-ad-nums div{display:flex;flex-direction:column;min-width:0}
+.cp .cp-ad-nums dt{font-size:var(--fs-1);color:var(--ink-3)}
+.cp .cp-ad-nums dd{margin:0;font-weight:600;color:var(--ink)}
+
+.cp .cp-leads{list-style:none;margin:0;padding:0}
+.cp .cp-leads li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+.cp .cp-leads li:last-child{border-bottom:0}
+.cp .cp-leads a{display:flex;flex-direction:column;min-width:0;color:inherit;text-decoration:none}
+.cp .cp-leads a:hover b{text-decoration:underline}
+.cp .cp-leads b{color:var(--navy)}
+.cp .cp-leads small{font-size:var(--fs-1);color:var(--ink-3)}
+
+/* ---------- settings ---------- */
+.cp .cp-set{display:flex;flex-direction:column;gap:16px}
+.cp .cp-set > .panel > p{margin:6px 0 0}
+.cp .cp-connect{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:14px}
+.cp .cp-way{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:16px;border:1px solid var(--line);border-radius:12px}
+.cp .cp-way p{margin:0}
+.cp .cp-way .chip{background:var(--blue-50);color:var(--blue-ink)}
+.cp .cp-way .sheet-body{align-self:stretch}
+.cp .cp-steps{display:flex;flex-direction:column;gap:6px;margin:0;padding-inline-start:20px;color:var(--ink-2)}
+.cp .cp-steps li::marker{font-weight:600;color:var(--navy)}
+.cp .cp-token input{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.cp .cp-accounts td small{display:block;font-size:var(--fs-1);color:var(--ink-3)}
+.cp .cp-accounts td{vertical-align:middle}
+.cp .cp-capi > p{margin:6px 0 0}
+.cp .cp-stages{font-size:var(--fs-1)}
+.cp .cp-capi-form{display:flex;flex-direction:column;gap:12px;max-width:640px;margin-top:14px}
+.cp .cp-test{margin-top:18px;padding-top:14px;border-top:1px solid var(--line-soft)}
+.cp .cp-test .cp-h3{margin-top:0}
+.cp .cp-test-row{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px;max-width:640px;margin-top:8px}
+.cp .cp-test-row .fld{flex:1 1 200px}
+.cp .cp-counts{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--ink-2)}
+.cp .cp-counts b{margin-inline-end:4px;font-size:var(--fs-4);color:var(--navy)}
+.cp .cp-fails{list-style:none;margin:0;padding:0;font-size:var(--fs-1)}
+.cp .cp-fails li{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+.cp .cp-fails li:last-child{border-bottom:0}
+.cp .cp-fails small{color:var(--red);overflow-wrap:anywhere}
+
+/* ---------- the wizard ---------- */
+.cp-new{max-width:1040px}
+.cp .cp-wiz{display:flex;flex-direction:column}
+.cp .cp-steplink{padding:2px 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+/* the whole step, its number included, is the button */
+.cp .cp-steplink::after{content:"";position:absolute;inset:0;z-index:2}
+.cp .cp-steplink:hover{color:var(--navy);text-decoration:underline}
+.cp .cp-steplink:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.cp .cp-wpanel{display:flex;flex-direction:column;gap:16px;padding:22px 24px}
+.cp .cp-step{display:flex;flex-direction:column;gap:4px}
+.cp .cp-hint{margin:0 0 12px}
+.cp .cp-fields{display:flex;flex-direction:column;gap:16px;max-width:760px}
+.cp .cp-fields > .check{align-items:flex-start}
+.cp .cp-fields .check input{margin-top:4px}
+/* a box to tick inside a field: .fld makes its inputs text boxes */
+.cp .fld .check input{flex:none;width:auto;height:auto;min-height:0;padding:0}
+.cp .cp-fields .sw{align-items:flex-start}
+.cp .cp-fields .sw .knob{margin-top:2px}
+
+/* one choice out of a few, as cards */
+.cp .cp-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.cp .cp-opt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:60px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);text-align:start;cursor:pointer}
+.cp .cp-opt:hover{border-color:#B9C8E3;background:#FAFBFE}
+.cp .cp-opt b{color:var(--navy)}
+.cp .cp-opt small{font-size:var(--fs-1);color:var(--ink-3)}
+.cp .cp-opt.on{border-color:var(--blue);background:var(--blue-50);box-shadow:inset 0 0 0 1px var(--blue)}
+.cp .cp-opt:disabled{opacity:.55;cursor:not-allowed;background:var(--surface);border-color:var(--line)}
+.cp .cp-opt:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+.cp .cp-pageinfo{display:flex;flex-direction:column;gap:8px}
+.cp .cp-pageinfo p{margin:0}
+.cp .cp-money input{max-width:220px;font-family:var(--num)}
+.cp .cp-cta select{max-width:300px}
+.cp .cp-fixed{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 4px}
+.cp .cp-q{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#FAFBFD}
+.cp .cp-q > .btn,.cp .cp-fields > .btn{align-self:flex-start}
+
+/* cities: a search, what it found, and the chosen ones with their radius */
+.cp .cp-cities{display:flex;flex-direction:column;gap:10px}
+.cp .cp-found{list-style:none;max-height:260px;margin:0;padding:4px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.cp .cp-found button{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--ink);text-align:start;cursor:pointer}
+.cp .cp-found button:hover{background:var(--blue-50)}
+.cp .cp-found button:disabled{color:var(--ink-3);background:transparent;cursor:default}
+.cp .cp-found small{font-size:var(--fs-1);color:var(--ink-3)}
+.cp .cp-chosen{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.cp .cp-chosen li{display:inline-flex;align-items:center;gap:8px;padding-block:3px;padding-inline:12px 3px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
+.cp .cp-chosen b{font-weight:600;color:var(--navy)}
+.cp .cp-chosen .sel select{height:30px}
+.cp .cp-chosen .ib{width:30px;height:30px}
+
+/* an ad: its fields, and next to them how it looks in the feed */
+.cp .cp-ad-edit{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:start;gap:20px;padding:16px;border:1px solid var(--line);border-radius:14px}
+.cp .cp-ad-fields{display:flex;flex-direction:column;gap:12px;min-width:0}
+.cp .cp-ad-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cp .cp-upload{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.cp .cp-upload input:focus-visible + .btn{outline:2px solid var(--blue);outline-offset:2px}
+.cp .cp-preview{position:sticky;top:84px;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 3px rgba(15,30,61,.08);font-size:var(--fs-1)}
+.cp .cp-pv-head{display:flex;align-items:center;gap:8px;padding:10px 12px}
+.cp .cp-pv-head > span:last-child{display:flex;flex-direction:column}
+.cp .cp-pv-head b{color:var(--ink)}
+.cp .cp-pv-head small{font-size:12px;color:var(--ink-3)}
+.cp .cp-pv-av{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:var(--navy);color:#fff;font-weight:600}
+.cp .cp-pv-text{max-height:7.6em;margin:0;padding:0 12px 10px;overflow:hidden;color:var(--ink);white-space:pre-line;overflow-wrap:anywhere}
+.cp .cp-pv-media{display:grid;place-items:center;aspect-ratio:1 / 1;background:#EDF1F7}
+.cp .cp-pv-media img{display:block;width:100%;height:100%;object-fit:cover}
+.cp .cp-pv-media .cp-nothumb{width:100%;height:100%}
+.cp .cp-pv-media .cp-nothumb svg{width:32px;height:32px}
+.cp .cp-pv-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:#F4F6FA}
+.cp .cp-pv-foot > span:first-child{display:flex;flex-direction:column;min-width:0}
+.cp .cp-pv-foot b{color:var(--ink);overflow-wrap:anywhere}
+.cp .cp-pv-foot small{color:var(--ink-3)}
+.cp .cp-pv-cta{flex:none;padding:6px 10px;border-radius:6px;background:#E4E8EF;color:var(--ink);font-weight:600;white-space:nowrap}
+
+.cp .cp-thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.cp .cp-thumbsm{display:block;width:64px;height:64px;border-radius:8px;object-fit:cover;background:#EDF1F7}
+.cp .cp-wfoot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-top:14px;border-top:1px solid var(--line-soft)}
+.cp .cp-reset{margin-inline-start:auto}
+
+@media (max-width:760px){
+  .cp .cp-connect{grid-template-columns:minmax(0,1fr)}
+  .cp .cp-kv{grid-template-columns:minmax(0,1fr);gap:2px}
+  .cp .cp-kv dd{margin-bottom:8px}
+  .cp .cp-ready{flex-direction:column;align-items:stretch}
+  .cp .cp-ads{grid-template-columns:minmax(0,1fr)}
+  .cp .cp-ad{grid-template-columns:72px minmax(0,1fr)}
+  .cp .cp-thumb{width:72px;height:72px}
+  .cp .cp-ad-nums{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cp .cp-sync{margin-inline-start:0}
+
+  /* wizard: only the current step keeps its name; the others are their numbers */
+  .cp .cp-wsteps li:not(.current) .cp-steplink{font-size:0}
+  .cp .cp-wpanel{padding:16px}
+  .cp .cp-ad-edit{grid-template-columns:minmax(0,1fr);padding:12px}
+  .cp .cp-preview{position:static;width:100%;max-width:360px}
+  .cp .cp-money input{max-width:none}
+  .cp .cp-cta select{max-width:none}
+  .cp .cp-chosen li{justify-content:space-between;width:100%}
+  .cp .cp-chosen .sel select{height:40px}
+  .cp .cp-chosen .ib{width:44px;height:44px}
+  .cp .cp-found button{min-height:44px}
+  .cp .cp-wfoot .btn{flex:1 1 40%}
+  .cp .cp-reset{flex-basis:100%;margin-inline-start:0}
+}

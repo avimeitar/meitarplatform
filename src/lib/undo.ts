@@ -3,7 +3,7 @@ import { prisma, type Tx } from "./db";
 // Server-side undo. Each change records what it created and the earlier values of what it changed,
 // so the toast's "ביטול" can put everything back, including tasks and timeline entries it added.
 
-export type UndoModel = "lead" | "activity" | "meeting" | "task" | "inquiry" | "leadAssignment";
+export type UndoModel = "lead" | "activity" | "meeting" | "task" | "inquiry" | "leadAssignment" | "metaEvent";
 type Op = { t: "create"; model: UndoModel; id: string } | { t: "update"; model: UndoModel; id: string; before: Record<string, unknown> };
 
 export const UNDO_WINDOW_MS = 2 * 60_000;

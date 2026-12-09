@@ -3,7 +3,7 @@
 import { cache } from "react";
 import { MANUAL_SOURCES, MEETING_STATE_ORDER, MEETING_STATES, REASONS, TASK_STATE_ORDER, TASK_STATES, type MeetingState, type TaskState } from "./crm/constants";
 import { cleanTemplates, DEFAULT_TEMPLATES, type WaTemplate } from "./crm/messages";
-import { prisma } from "./db";
+import { prisma, type Tx } from "./db";
 
 export type Reason = { label: string; junk: boolean };
 export type Lists = { sources: string[]; reasons: Reason[]; meeting: Record<MeetingState, string>; task: Record<TaskState, string>; messages: WaTemplate[] };
@@ -46,6 +46,15 @@ export const getLists = cache(async (): Promise<Lists> => {
     messages: v(LIST_KEYS.messages) === undefined ? DEFAULT_TEMPLATES : cleanTemplates(v(LIST_KEYS.messages)),
   };
 });
+
+/** The reasons that mean the lead was never real, read inside a transaction (without the per-request cache). */
+export async function junkReasons(db: Pick<Tx, "setting"> = prisma): Promise<string[]> {
+  const raw = (await db.setting.findUnique({ where: { key: LIST_KEYS.reasons } }))?.value;
+  const reasons = Array.isArray(raw)
+    ? raw.map((x) => ({ label: cleanItem((x as Partial<Reason>)?.label), junk: !!(x as Partial<Reason>)?.junk })).filter((x) => x.label)
+    : [];
+  return (reasons.length ? reasons : DEFAULT_LISTS.reasons).filter((r) => r.junk).map((r) => r.label);
+}
 
 export async function saveList(kind: keyof typeof LIST_KEYS, value: unknown): Promise<void> {
   const key = LIST_KEYS[kind];
