@@ -43,14 +43,75 @@ const MANAGER_VIEWS = ["all", "unassigned", ...SHARED_VIEWS];
 /** Old addresses (bookmarks, links) keep working. */
 const RENAMED: Record<string, string> = { noans: "missed", new: "untouched" };
 
-/** How the list is ordered. */
-export const SORTS: Record<string, string> = { new: "החדשים קודם", next: "לפי מתי לחזור", old: "הוותיקים קודם", name: "לפי שם" };
+/** How the list is ordered. Each column of the list sorts both ways: "name" is א→ת, "name_desc" ת→א. */
+export const SORTS: Record<string, string> = {
+  new: "החדשים קודם",
+  old: "הוותיקים קודם",
+  next: "לפי מתי לחזור",
+  next_desc: "מתי לחזור, המאוחרים קודם",
+  name: "לפי שם, א׳–ת׳",
+  name_desc: "לפי שם, ת׳–א׳",
+  phone: "לפי טלפון",
+  phone_desc: "לפי טלפון, מהסוף",
+  email: "לפי אימייל",
+  email_desc: "לפי אימייל, מהסוף",
+  source: "לפי מקור הגעה, א׳–ת׳",
+  source_desc: "לפי מקור הגעה, ת׳–א׳",
+  project: "לפי פרויקט, א׳–ת׳",
+  project_desc: "לפי פרויקט, ת׳–א׳",
+  status: "לפי סטטוס",
+  status_desc: "לפי סטטוס, הפוך",
+  owner: "לפי מנהל לקוח, א׳–ת׳",
+  owner_desc: "לפי מנהל לקוח, ת׳–א׳",
+};
+
+/** The list's columns that sort, and the order of the first click: names from א, dates from the newest. */
+export const COLUMN_SORTS: Record<string, { first: string; second: string }> = {
+  name: { first: "name", second: "name_desc" },
+  phone: { first: "phone", second: "phone_desc" },
+  created: { first: "new", second: "old" },
+  email: { first: "email", second: "email_desc" },
+  source: { first: "source", second: "source_desc" },
+  project: { first: "project", second: "project_desc" },
+  status: { first: "status", second: "status_desc" },
+  owner: { first: "owner", second: "owner_desc" },
+  next: { first: "next", second: "next_desc" },
+};
+
+/** The sort in use: the one chosen, or the view's own. */
+export function sortKey(sort: string | undefined, view: LeadView, searching: boolean): string {
+  return sort && SORTS[sort] ? sort : view.byNext && !searching ? "next" : "new";
+}
+
 export function leadOrder(sort: string | undefined, view: LeadView, searching: boolean): Prisma.LeadOrderByWithRelationInput[] {
-  const key = sort && SORTS[sort] ? sort : view.byNext && !searching ? "next" : "new";
-  if (key === "next") return [{ nextAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }];
-  if (key === "old") return [{ createdAt: "asc" }];
-  if (key === "name") return [{ name: "asc" }];
-  return [{ createdAt: "desc" }];
+  const key = sortKey(sort, view, searching);
+  const desc = key.endsWith("_desc");
+  const dir = desc ? "desc" : "asc";
+  // the same order every time for equal values: the newest first
+  const then: Prisma.LeadOrderByWithRelationInput[] = [{ createdAt: "desc" }, { id: "desc" }];
+  switch (key.replace(/_desc$/, "")) {
+    case "new":
+      return then;
+    case "old":
+      return [{ createdAt: "asc" }, { id: "asc" }];
+    case "next":
+      return [{ nextAt: { sort: dir, nulls: "last" } }, ...then];
+    case "name":
+      return [{ name: dir }, ...then];
+    case "phone":
+      return [{ phone: dir }, ...then];
+    case "email":
+      return [{ email: { sort: dir, nulls: "last" } }, ...then];
+    case "source":
+      return [{ source: dir }, ...then];
+    case "project":
+      return [{ project: { name: dir } }, ...then];
+    case "status":
+      return [{ status: dir }, ...then];
+    case "owner":
+      return [{ owner: { name: dir } }, ...then];
+  }
+  return then;
 }
 
 type Params = Record<string, string | undefined>;
