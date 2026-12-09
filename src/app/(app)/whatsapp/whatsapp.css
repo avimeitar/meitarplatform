@@ -404,6 +404,8 @@ fieldset.bc-fs{min-width:0;margin:0;padding:0;border:0}
 .rep-tools form{display:contents}
 .rep-more{padding:12px 14px;text-align:center}
 .rep-table td.reply-txt{white-space:nowrap}
+/* only the table scrolls sideways; position keeps hidden header text inside the scroll box, so the page itself never gets wider than a phone */
+.rep-scroll{overflow-x:auto;position:relative}
 .rep-table .data td small{max-width:260px;white-space:normal}
 @media (max-width:760px){.bc-menu-pop{inset-inline-end:auto;inset-inline-start:0;width:min(300px,calc(100vw - 32px))}}
 .wa-page .btn:disabled{opacity:.5;cursor:not-allowed}

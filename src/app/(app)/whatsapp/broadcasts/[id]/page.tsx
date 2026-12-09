@@ -403,59 +403,61 @@ async function Report({ u, b, sp }: { u: CurrentUser; b: Full; sp: Record<string
           </form>
         </div>
         {rows.length ? (
-          <table className="data">
-            <thead>
-              <tr>
-                <th>לקוח</th>
-                <th>טלפון</th>
-                <th>מה קרה</th>
-                <th>תשובה</th>
-                <th>מנהל לקוח</th>
-                <th>
-                  <span className="sr">פעולות</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const a = r.repliedAt ? answerOf.get(`${r.leadId}:${r.repliedAt.getTime()}`) : null;
-                return (
-                  <tr key={r.id}>
-                    <td>
-                      <Link className="bc-name" href={`/leads/${r.leadId}`}>
-                        {r.lead.name}
-                      </Link>
-                    </td>
-                    <td>
-                      <span className="ltr">{formatPhone(r.phone)}</span>
-                    </td>
-                    <td>
-                      <What r={r} />
-                    </td>
-                    <td className="reply-txt">
-                      {r.repliedAt ? (
-                        <>
-                          {a?.text ? `״${a.text.length > 60 ? a.text.slice(0, 60) + "…" : a.text}״` : "תשובה"}
-                          <small>{whenText(r.repliedAt, now)}</small>
-                        </>
-                      ) : (
-                        <span className="wa-dim">—</span>
-                      )}
-                    </td>
-                    <td>{r.lead.owner?.name ?? <span className="wa-dim">לא שויך</span>}</td>
-                    <td>
-                      {(r.repliedAt || r.optedOutAt) && can(u, "whatsapp.chat") && (
-                        <Link className="btn sm" href={`/whatsapp?lead=${r.leadId}`}>
-                          <Icon name="wa" />
-                          לשיחה
+          <div className="rep-scroll">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>לקוח</th>
+                  <th>טלפון</th>
+                  <th>מה קרה</th>
+                  <th>תשובה</th>
+                  <th>מנהל לקוח</th>
+                  <th>
+                    <span className="sr">פעולות</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const a = r.repliedAt ? answerOf.get(`${r.leadId}:${r.repliedAt.getTime()}`) : null;
+                  return (
+                    <tr key={r.id}>
+                      <td>
+                        <Link className="bc-name" href={`/leads/${r.leadId}`}>
+                          {r.lead.name}
                         </Link>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td>
+                        <span className="ltr">{formatPhone(r.phone)}</span>
+                      </td>
+                      <td>
+                        <What r={r} />
+                      </td>
+                      <td className="reply-txt">
+                        {r.repliedAt ? (
+                          <>
+                            {a?.text ? `״${a.text.length > 60 ? a.text.slice(0, 60) + "…" : a.text}״` : "תשובה"}
+                            <small>{whenText(r.repliedAt, now)}</small>
+                          </>
+                        ) : (
+                          <span className="wa-dim">—</span>
+                        )}
+                      </td>
+                      <td>{r.lead.owner?.name ?? <span className="wa-dim">לא שויך</span>}</td>
+                      <td>
+                        {(r.repliedAt || r.optedOutAt) && can(u, "whatsapp.chat") && (
+                          <Link className="btn sm" href={`/whatsapp?lead=${r.leadId}`}>
+                            <Icon name="wa" />
+                            לשיחה
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <p className="empty rep-more">{q ? "אין נמענים שמתאימים לחיפוש" : "אין נמענים בקבוצה הזו"}</p>
         )}
