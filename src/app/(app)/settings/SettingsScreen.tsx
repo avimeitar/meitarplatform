@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { saveLabelsAction, saveMessagesAction, saveReasonsAction, saveSourcesAction, setMeetingHostAction } from "@/app/actions/lists";
+import { saveLabelsAction, saveMessagesAction, saveReasonsAction, saveSourcesAction, setLeadOwnerAction, setMeetingHostAction } from "@/app/actions/lists";
 import { Icon } from "@/components/Icon";
 import { useShellData } from "@/components/ShellData";
 import { useRunner } from "@/components/ui/useRunner";
@@ -10,7 +10,7 @@ import { addDays, sod, WD } from "@/lib/crm/dates";
 import { DEFAULT_TEMPLATES, FIELDS, fillTemplate, MAX_TEMPLATES, MAX_TEXT, MAX_TITLE, MEETING_TEMPLATE, needsMeeting, unknownFields, type WaTemplate } from "@/lib/crm/messages";
 import type { Lists, Reason } from "@/lib/lists";
 
-export function SettingsScreen({ lists, people, host }: { lists: Lists; people: { id: string; name: string }[]; host: string | null }) {
+export function SettingsScreen({ lists, people, host, leadOwner }: { lists: Lists; people: { id: string; name: string }[]; host: string | null; leadOwner: string | null }) {
   const runner = useRunner();
   return (
     <section className="settings">
@@ -19,6 +19,22 @@ export function SettingsScreen({ lists, people, host }: { lists: Lists; people: 
           <h1>רשימות והגדרות</h1>
           <p className="sub">מה מופיע בבחירות של כל הצוות: מקורות הגעה, סיבות, שמות הסטטוסים, הודעות הוואטסאפ, ועם מי נקבעות הפגישות.</p>
         </div>
+      </div>
+
+      <div className="panel">
+        <h2>מי מקבל לקוחות חדשים</h2>
+        <p className="muted">כל לקוח חדש, מטופס, מקמפיין או שנוסף ידנית, משויך לאדם הזה. אפשר להעביר כל לקוח למישהו אחר אחר כך.</p>
+        <label className="sel set-host">
+          <span className="sr">מי מקבל לקוחות חדשים</span>
+          <select value={leadOwner ?? ""} onChange={(e) => runner(setLeadOwnerAction(e.target.value || null))}>
+            <option value="">חלוקה אוטומטית בין הסוכנים</option>
+            {people.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <div className="panel">

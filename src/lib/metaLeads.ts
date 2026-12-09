@@ -57,7 +57,7 @@ export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: st
     // a supplier's page comes in with the supplier's source; our own pages say Facebook or Instagram
     source: page.source || (lead.platform === "ig" ? "אינסטגרם" : "פייסבוק"),
     projectId: await projectFor([form?.projectId, page.projectId], l.project),
-    owner: "auto" as const,
+    owner: "default" as const,
     consent: l.consent,
     campaign: lead.campaign_name ?? l.campaign ?? null,
     page: form?.name ?? null,

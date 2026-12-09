@@ -69,8 +69,8 @@ export async function createLeadAction(input: z.input<typeof newLeadSchema>): Pr
     if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) throw new ActionError("האימייל לא נראה תקין", "email");
     const project = await prisma.project.findUnique({ where: { id: data.projectId } });
     if (!project) throw new ActionError("צריך לבחור פרויקט", "projectId");
-    let owner: string | "auto" | null = u.id;
-    if (data.owner === "auto") owner = "auto";
+    let owner: string | "auto" | "default" | null = u.id;
+    if (data.owner === "auto" || data.owner === "default") owner = data.owner;
     else if (data.owner !== u.id) {
       if (!can(u, "leads.assign")) throw new ActionError("אין לך הרשאה לשייך לקוחות לאחרים", "owner");
       const target = await prisma.user.findFirst({ where: { id: data.owner, active: true, deletedAt: null } });

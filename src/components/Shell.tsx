@@ -17,7 +17,8 @@ import type { Permission } from "@/lib/permissions";
 const NewLeadCtx = createContext<(prefill?: string) => void>(() => {});
 export const useNewLead = () => useContext(NewLeadCtx);
 
-export type ShellUser = { id: string; name: string; firstName: string; roleName: string; permissions: Permission[] };
+/** management: the system administrators, who see the management screens and look different in the menu */
+export type ShellUser = { id: string; name: string; firstName: string; roleName: string; permissions: Permission[]; management?: boolean };
 export type NavCounts = Partial<Record<"work" | "leads" | "meetings" | "tasks", number>>;
 
 // hours: shown to whoever reports hours, and to whoever manages them
@@ -63,7 +64,7 @@ function initials(name: string) {
   return (p[0]?.[0] ?? "") + (p[1]?.[0] ?? "");
 }
 
-function ShellInner({ user, counts, projects, people, shift, lists, views, children }: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; lists: ClientLists; views: SavedViewLink[]; children: ReactNode }) {
+function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, views, children }: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; leadOwner: string | null; lists: ClientLists; views: SavedViewLink[]; children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const drawer = useDrawer();
@@ -93,7 +94,7 @@ function ShellInner({ user, counts, projects, people, shift, lists, views, child
   const active = (href: string) => pathname === href || pathname.startsWith(href + "/");
 
   function openNewLead(prefill?: string) {
-    drawer.open({ title: "לקוח חדש", content: <NewLeadForm projects={projects} people={people} sources={lists.sources} canAssign={has("leads.assign")} me={user} prefill={prefill} /> });
+    drawer.open({ title: "לקוח חדש", content: <NewLeadForm projects={projects} people={people} sources={lists.sources} canAssign={has("leads.assign")} me={user} defaultOwner={people.find((p) => p.id === leadOwner) ?? null} prefill={prefill} /> });
   }
 
   async function signOut() {
@@ -142,11 +143,14 @@ function ShellInner({ user, counts, projects, people, shift, lists, views, child
           })}
         </nav>
         <div className="me-wrap">
-          <button type="button" className="me" aria-expanded={meOpen} onClick={() => setMeOpen((v) => !v)}>
+          <button type="button" className={"me" + (user.management ? " mgmt" : "")} aria-expanded={meOpen} onClick={() => setMeOpen((v) => !v)}>
             <span className="av p1">{initials(user.name)}</span>
             <div>
               <b>{user.name}</b>
-              <small>{user.roleName}</small>
+              <small>
+                {user.management && <span className="mgmt-tag">הנהלה</span>}
+                {user.roleName}
+              </small>
             </div>
             <Icon name="chev" />
           </button>
@@ -239,7 +243,7 @@ function CurrentViewLinks({ views }: { views: SavedViewLink[] }) {
   return <ViewLinks views={views} current={pathname === "/leads" ? sv : null} />;
 }
 
-export function Shell(props: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; meetingHost: string | null; lists: ClientLists; appUrl: string; views: SavedViewLink[]; children: ReactNode }) {
+export function Shell(props: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; meetingHost: string | null; leadOwner: string | null; lists: ClientLists; appUrl: string; views: SavedViewLink[]; children: ReactNode }) {
   // above the overlays, so sheets opened in the drawer can read it too
   return (
     <ShellDataProvider value={{ meId: props.user.id, meName: props.user.firstName, appUrl: props.appUrl, people: props.people, meetingHost: props.meetingHost, lists: props.lists }}>
