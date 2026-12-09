@@ -144,7 +144,6 @@ export default async function LeadsPage({
     name: l.name,
     phone: formatPhone(l.phone),
     phoneRaw: l.phone,
-    email: l.email ?? "",
     source: l.source,
     projectName: l.project?.name ?? "",
     status: l.status,
