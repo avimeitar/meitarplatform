@@ -1,0 +1,383 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { run, type ActionResult } from "@/lib/action";
+import { audit } from "@/lib/audit";
+import { prisma } from "@/lib/db";
+import { leadScope } from "@/lib/crm/views";
+import { normalizePhone, waDigits } from "@/lib/phone";
+import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
+import { apiSendTemplate, WaApiError } from "@/lib/whatsapp/api";
+import {
+  CANCEL_MS,
+  cancelBroadcast,
+  cleanAudience,
+  cleanFill,
+  confirmBroadcast,
+  createDraft,
+  dailyLimit,
+  draftProblems,
+  pauseBroadcast,
+  phoneState,
+  planAudience,
+  refreshPhone,
+  resumeBroadcast,
+  samples,
+  saveDraft,
+  testSend,
+  unconfirm,
+  usedToday,
+  type Excluded,
+} from "@/lib/whatsapp/broadcast";
+import { chatFor, markChatRead, requireConfig, sendChatTemplate, sendChatText } from "@/lib/whatsapp/chat";
+import { waConfig } from "@/lib/whatsapp/config";
+import { waErrorInfo } from "@/lib/whatsapp/errors";
+import { fakeIncoming } from "@/lib/whatsapp/inbound";
+import { deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
+import { clearOptOut, setConsent, setOptOut } from "@/lib/whatsapp/optout";
+import { cleanRules, getRules, saveRules } from "@/lib/whatsapp/rules";
+
+const by = (u: CurrentUser) => ({ id: u.id, name: u.name });
+const id = z.string().trim().min(5).max(40);
+const refresh = () => revalidatePath("/", "layout");
+
+// ---------------------------------------------------------------- conversations
+
+export async function sendTextAction(chatId: string, text: string, replyTo?: string | null): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.chat");
+    await sendChatText(by(u), id.parse(chatId), String(text ?? ""), replyTo ? String(replyTo).slice(0, 200) : null);
+    revalidatePath("/whatsapp");
+  });
+}
+
+export async function sendTemplateAction(chatId: string, templateId: string, custom: Record<string, string> = {}): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.chat");
+    const values = z.record(z.string().max(30), z.string().max(200)).parse(custom ?? {});
+    await sendChatTemplate(by(u), id.parse(chatId), id.parse(templateId), values);
+    revalidatePath("/whatsapp");
+    return { message: "התבנית נשלחה" };
+  });
+}
+
+export async function readChatAction(chatId: string): Promise<ActionResult> {
+  return run(async () => {
+    await requireActionUser("whatsapp.chat");
+    await markChatRead(id.parse(chatId));
+    refresh();
+  });
+}
+
+/** The conversation with a client, opened from the client's card. */
+export async function openChatAction(leadId: string): Promise<ActionResult<{ chatId: string }>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.chat");
+    const lead = await prisma.lead.findFirst({ where: { AND: [{ id: id.parse(leadId) }, leadScope(u)] }, select: { id: true, phone: true } });
+    if (!lead) throw new ActionError("הלקוח לא נמצא");
+    const chat = await chatFor(lead.phone, lead.id);
+    return { data: { chatId: chat.id } };
+  });
+}
+
+/** The pretend number only: a message as if a client sent it, to try the conversations screen. */
+export async function fakeIncomingAction(phone: string, text: string): Promise<ActionResult> {
+  return run(async () => {
+    await requireActionUser("whatsapp.chat");
+    if (!waConfig()?.fake) throw new ActionError("אפשר רק במצב בדיקה");
+    const p = normalizePhone(phone);
+    if (!p) throw new ActionError("מספר הטלפון לא תקין");
+    const t = String(text ?? "").trim().slice(0, 1000);
+    if (!t) throw new ActionError("ההודעה ריקה");
+    await fakeIncoming(p, t, null);
+    refresh();
+    return { message: "ההודעה התקבלה" };
+  });
+}
+
+// ---------------------------------------------------------------- a client's say on marketing messages
+
+export async function setOptOutAction(leadId: string, on: boolean): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("leads.edit");
+    const lead = await prisma.lead.findFirst({ where: { AND: [{ id: id.parse(leadId) }, leadScope(u)] }, select: { id: true, name: true } });
+    if (!lead) throw new ActionError("הלקוח לא נמצא");
+    if (on) await setOptOut(lead.id, "manual", by(u));
+    else await clearOptOut(lead.id, by(u));
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.optout", targetType: "lead", targetId: lead.id, targetName: lead.name, meta: { on }, ip: await requestIp() });
+    refresh();
+    return { message: on ? "סומן שהלקוח ביקש הסרה מדיוורים" : "ההסרה בוטלה" };
+  });
+}
+
+export async function setConsentAction(leadId: string, on: boolean): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("leads.edit");
+    const lead = await prisma.lead.findFirst({ where: { AND: [{ id: id.parse(leadId) }, leadScope(u)] }, select: { id: true } });
+    if (!lead) throw new ActionError("הלקוח לא נמצא");
+    await setConsent(lead.id, on, by(u));
+    refresh();
+    return { message: on ? "סומן שהלקוח אישר דיוור" : "סומן שאין אישור דיוור" };
+  });
+}
+
+// ---------------------------------------------------------------- templates
+
+export async function saveTemplateAction(templateId: string | null, content: unknown, submit: boolean): Promise<ActionResult<{ id: string; status: string }>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.templates");
+    const r = await saveTemplate(by(u), templateId ? id.parse(templateId) : null, content, !!submit);
+    if (submit) {
+      const t = await prisma.waTemplate.findUnique({ where: { id: r.id }, select: { title: true } });
+      await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.template_submit", targetType: "waTemplate", targetId: r.id, targetName: t?.title ?? null, ip: await requestIp() });
+    }
+    refresh();
+    return {
+      message: !submit ? "הטיוטה נשמרה" : r.status === "APPROVED" ? "התבנית אושרה" : r.status === "REJECTED" ? "Meta דחתה את התבנית" : "התבנית הוגשה. Meta בודקת אותה, בדרך כלל תוך כמה דקות",
+      data: r,
+    };
+  });
+}
+
+export async function deleteTemplateAction(templateId: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.templates");
+    const t = await prisma.waTemplate.findUnique({ where: { id: id.parse(templateId) }, select: { id: true, title: true } });
+    if (!t) throw new ActionError("התבנית לא נמצאה");
+    await deleteTemplate(t.id);
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.template_delete", targetType: "waTemplate", targetId: t.id, targetName: t.title, ip: await requestIp() });
+    refresh();
+    return { message: `התבנית ״${t.title}״ נמחקה` };
+  });
+}
+
+export async function syncTemplatesAction(): Promise<ActionResult> {
+  return run(async () => {
+    await requireActionUser("whatsapp.templates");
+    const r = await syncTemplates();
+    refresh();
+    return { message: r.added || r.changed ? `עודכן מ-Meta: ${r.added ? `${r.added} תבניות חדשות` : ""}${r.added && r.changed ? ", " : ""}${r.changed ? `${r.changed} שינויים` : ""}` : "הכול מעודכן. אין שינויים ב-Meta" };
+  });
+}
+
+// ---------------------------------------------------------------- broadcasts
+
+export type PlanView = {
+  status: string;
+  total: number;
+  send: number;
+  over: boolean;
+  excluded: Excluded;
+  noOwner: number;
+  noProject: number;
+  noMeeting: number;
+  limit: number;
+  room: number;
+  samples: { name: string; text: string; missing: string[] }[];
+  problems: string[];
+};
+
+async function planView(u: CurrentUser, broadcastId: string): Promise<PlanView> {
+  const b = await prisma.broadcast.findUnique({ where: { id: broadcastId }, include: { template: true } });
+  if (!b) throw new ActionError("הדיוור לא נמצא");
+  const rules = await getRules();
+  const plan = await planAudience(u, { audience: b.audience, skipRecent: b.skipRecent, marketing: b.template?.category === "MARKETING" }, rules);
+  const fill = cleanFill(b.fill);
+  const limit = dailyLimit(await phoneState());
+  const room = Math.max(0, limit - (await usedToday()));
+  return {
+    status: b.status,
+    total: plan.total,
+    send: plan.ids.length,
+    over: plan.over,
+    excluded: plan.excluded,
+    noOwner: plan.noOwner,
+    noProject: plan.noProject,
+    noMeeting: plan.noMeeting,
+    limit,
+    room,
+    samples: b.template ? await samples(plan.ids, b.template, fill, u.name) : [],
+    problems: draftProblems({ templateId: b.templateId, sendAt: b.sendAt, fill }, b.template, plan.ids.length),
+  };
+}
+
+/** A new draft, for the clients chosen on the clients list (or all of its filter). */
+export async function newBroadcastAction(audience: unknown, name?: string): Promise<ActionResult<{ id: string }>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const newId = await createDraft(u, cleanAudience(audience), typeof name === "string" ? name : undefined);
+    return { data: { id: newId } };
+  });
+}
+
+const draftSchema = z.object({
+  name: z.string().max(120).optional(),
+  templateId: z.string().max(40).nullable().optional(),
+  audience: z.unknown().optional(),
+  skipRecent: z.boolean().optional(),
+  fill: z.unknown().optional(),
+  sendAt: z.string().max(40).nullable().optional(),
+});
+
+/** Saves what changed in a draft, and answers with who it will reach now. */
+export async function saveBroadcastAction(broadcastId: string, input: z.input<typeof draftSchema>): Promise<ActionResult<PlanView>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const d = draftSchema.parse(input ?? {});
+    let templateId: string | null | undefined = d.templateId;
+    if (templateId) {
+      const t = await prisma.waTemplate.findUnique({ where: { id: templateId }, select: { status: true } });
+      if (!t || t.status !== "APPROVED") throw new ActionError("אפשר לבחור רק תבנית ש-Meta אישרה");
+    }
+    let sendAt: Date | null | undefined = undefined;
+    if (d.sendAt !== undefined) {
+      sendAt = d.sendAt ? new Date(d.sendAt) : null;
+      if (sendAt && Number.isNaN(sendAt.getTime())) throw new ActionError("המועד לא תקין");
+    }
+    await saveDraft(id.parse(broadcastId), {
+      ...(d.name !== undefined ? { name: d.name } : {}),
+      ...(templateId !== undefined ? { templateId } : {}),
+      ...(d.audience !== undefined ? { audience: cleanAudience(d.audience) } : {}),
+      ...(d.skipRecent !== undefined ? { skipRecent: d.skipRecent } : {}),
+      ...(d.fill !== undefined ? { fill: cleanFill(d.fill) } : {}),
+      ...(sendAt !== undefined ? { sendAt } : {}),
+    });
+    return { data: await planView(u, broadcastId) };
+  });
+}
+
+export async function broadcastPlanAction(broadcastId: string): Promise<ActionResult<PlanView>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    return { data: await planView(u, id.parse(broadcastId)) };
+  });
+}
+
+export async function confirmBroadcastAction(broadcastId: string): Promise<ActionResult<{ count: number; sendAt: string; cancelMs: number }>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const r = await confirmBroadcast(u, id.parse(broadcastId));
+    const b = await prisma.broadcast.findUnique({ where: { id: broadcastId }, select: { name: true } });
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.broadcast_confirm", targetType: "broadcast", targetId: broadcastId, targetName: b?.name ?? null, meta: { recipients: r.count }, ip: await requestIp() });
+    refresh();
+    return { data: { count: r.count, sendAt: r.sendAt.toISOString(), cancelMs: CANCEL_MS } };
+  });
+}
+
+export async function unconfirmBroadcastAction(broadcastId: string): Promise<ActionResult> {
+  return run(async () => {
+    await requireActionUser("whatsapp.send");
+    await unconfirm(id.parse(broadcastId));
+    refresh();
+    return { message: "האישור בוטל. הדיוור חזר להיות טיוטה" };
+  });
+}
+
+function control(broadcastId: string, action: "pause" | "resume" | "cancel"): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const b = await prisma.broadcast.findUnique({ where: { id: id.parse(broadcastId) }, select: { id: true, name: true } });
+    if (!b) throw new ActionError("הדיוור לא נמצא");
+    if (action === "pause") await pauseBroadcast(b.id, u);
+    else if (action === "resume") await resumeBroadcast(b.id);
+    else await cancelBroadcast(b.id);
+    await audit({ actorId: u.id, actorName: u.name, action: `whatsapp.broadcast_${action}`, targetType: "broadcast", targetId: b.id, targetName: b.name, ip: await requestIp() });
+    refresh();
+    return { message: action === "pause" ? "הדיוור נעצר" : action === "resume" ? "הדיוור ממשיך" : "הדיוור בוטל. מי שעוד לא קיבל אותו לא יקבל" };
+  });
+}
+
+export async function pauseBroadcastAction(broadcastId: string): Promise<ActionResult> {
+  return control(broadcastId, "pause");
+}
+export async function resumeBroadcastAction(broadcastId: string): Promise<ActionResult> {
+  return control(broadcastId, "resume");
+}
+export async function cancelBroadcastAction(broadcastId: string): Promise<ActionResult> {
+  return control(broadcastId, "cancel");
+}
+
+export async function deleteBroadcastAction(broadcastId: string): Promise<ActionResult> {
+  return run(async () => {
+    await requireActionUser("whatsapp.send");
+    const r = await prisma.broadcast.deleteMany({ where: { id: id.parse(broadcastId), status: "DRAFT" } });
+    if (!r.count) throw new ActionError("אפשר למחוק רק טיוטה");
+    refresh();
+    return { message: "הטיוטה נמחקה" };
+  });
+}
+
+/** A new draft like an earlier broadcast: the same message, to the same clients or to some of them (e.g. who did not read). */
+export async function copyBroadcastAction(broadcastId: string, who: "all" | "unread" | "failed" = "all"): Promise<ActionResult<{ id: string }>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const b = await prisma.broadcast.findUnique({ where: { id: id.parse(broadcastId) } });
+    if (!b) throw new ActionError("הדיוור לא נמצא");
+    let audience = cleanAudience(b.audience);
+    if (who !== "all") {
+      const rows = await prisma.broadcastRecipient.findMany({
+        where: { broadcastId: b.id, ...(who === "unread" ? { status: { in: ["SENT", "DELIVERED"] }, repliedAt: null } : { status: "FAILED", errorCode: { not: 131026 } }) },
+        select: { leadId: true },
+      });
+      if (!rows.length) throw new ActionError(who === "unread" ? "כל מי שקיבל את הדיוור כבר קרא אותו" : "אין הודעות שלא נמסרו ואפשר לשלוח שוב");
+      audience = { mode: "ids", ids: rows.map((r) => r.leadId) };
+    }
+    const copy = await prisma.broadcast.create({
+      data: { name: `${b.name}${who === "unread" ? " — למי שלא קרא" : who === "failed" ? " — שליחה חוזרת" : " (עותק)"}`.slice(0, 80), templateId: b.templateId, audience: audience as never, skipRecent: who === "all" ? b.skipRecent : false, fill: b.fill as never, createdById: u.id },
+    });
+    return { data: { id: copy.id } };
+  });
+}
+
+export async function testBroadcastAction(broadcastId: string, phone: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const p = normalizePhone(phone);
+    if (!p) throw new ActionError("מספר הטלפון לא תקין", "phone");
+    await testSend(u, id.parse(broadcastId), p);
+    return { message: "הודעת הבדיקה נשלחה" };
+  });
+}
+
+// ---------------------------------------------------------------- the number and the rules
+
+export async function saveRulesAction(input: unknown): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.send");
+    const r = cleanRules(input);
+    await saveRules(r);
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.rules", meta: r as never, ip: await requestIp() });
+    refresh();
+    return { message: "הכללים נשמרו" };
+  });
+}
+
+export async function checkConnectionAction(): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser();
+    if (!can(u, "whatsapp.send") && !can(u, "whatsapp.templates") && !can(u, "settings.manage")) throw new ActionError("אין לך הרשאה לפעולה הזו");
+    requireConfig();
+    const p = await refreshPhone();
+    refresh();
+    if (p.error) throw new ActionError(`החיבור לא עובד: ${p.error}`);
+    return { message: "החיבור ל-Meta תקין" };
+  });
+}
+
+/** Meta's own sample template (hello_world, in English), which every WhatsApp account has: proves messages go out. */
+export async function testMessageAction(phone: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser();
+    if (!can(u, "whatsapp.send") && !can(u, "settings.manage")) throw new ActionError("אין לך הרשאה לפעולה הזו");
+    const cfg = requireConfig();
+    const p = normalizePhone(phone);
+    if (!p) throw new ActionError("מספר הטלפון לא תקין", "phone");
+    try {
+      await apiSendTemplate(cfg, waDigits(p), { name: "hello_world", language: "en_US", components: [] });
+    } catch (e) {
+      throw new ActionError(`ההודעה לא נשלחה: ${waErrorInfo(e instanceof WaApiError ? e.code : null, e instanceof Error ? e.message : null).text}`);
+    }
+    return { message: "הודעת בדיקה נשלחה. היא אמורה להגיע לטלפון תוך כמה שניות" };
+  });
+}

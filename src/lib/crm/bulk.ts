@@ -89,8 +89,8 @@ async function applyOne(tx: Tx, rec: Recorder, leadId: string, op: BulkOp, by: B
       return;
     case "consent":
       if (lead.consent === op.consent) return;
-      await rec.before("lead", leadId, ["consent"]);
-      await tx.lead.update({ where: { id: leadId }, data: { consent: op.consent } });
+      await rec.before("lead", leadId, ["consent", "consentAt", "consentFrom"]);
+      await tx.lead.update({ where: { id: leadId }, data: op.consent ? { consent: true, consentAt: new Date(), consentFrom: `סומן ידנית על ידי ${by.name}` } : { consent: false, consentAt: null, consentFrom: null } });
       await note(op.consent ? "אישור דיוור: כן" : "אישור דיוור: לא");
       return;
     case "campaign": {
