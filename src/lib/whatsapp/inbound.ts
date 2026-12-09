@@ -127,7 +127,7 @@ async function takeMessage(m: InMessage, profileName: string | null): Promise<vo
     throw e;
   }
   const reaction = r.kind === "reaction";
-  const preview = reaction ? `הגיב ${r.text} להודעה` : previewOf(r.kind, r.text);
+  const preview = reaction ? `תגובה ${r.text} להודעה` : previewOf(r.kind, r.text);
   await prisma.waChat.update({
     where: { id: chat.id },
     data: {

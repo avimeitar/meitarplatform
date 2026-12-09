@@ -315,3 +315,28 @@
   .bc-bar{bottom:calc(72px + env(safe-area-inset-bottom,0px))}
   .bc-bar-act,.bc-bar-act .btn{flex:1 1 auto}
 }
+
+/* ---------- the live screens: pieces the mockup did not need ---------- */
+.wa-banner{display:flex;align-items:flex-start;gap:8px;margin:12px 0 0}
+p.warn-line.wa-banner{padding:10px 12px;border-radius:10px;background:#FFF4DE;color:#6B4300;font-size:var(--fs-1)}
+.wa-banner svg{flex:none;width:16px;height:16px;margin-top:2px}
+.wa-tick.bad{color:var(--red,#C62828)}
+.wa-pick{display:grid;place-items:center;height:100%;padding:24px;text-align:center}
+.wa-empty{padding:24px 16px;text-align:center;font-size:var(--fs-1)}
+.wa-img{display:block;max-width:100%;max-height:320px;margin-bottom:4px;border-radius:10px;object-fit:cover}
+.wa-err{align-self:flex-end;margin-top:3px;font-size:12px;color:var(--red,#C62828)}
+.wa-msg.in .wa-err{align-self:flex-start}
+.wa-text{display:block}
+button.wa-tplopt{font:inherit;cursor:pointer}
+.wa-tplpick .row-between{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.wa-fill .fld{margin-bottom:8px}
+.wa-quick .tpl svg{width:14px;height:14px}
+form.vsearch{margin:0}
+.wa-none{padding:28px;text-align:center}
+.tpl-newfield{display:inline-flex;align-items:center;gap:6px}
+.tpl-newfield input{width:210px;min-height:34px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:var(--fs-1)}
+.tpl-btn .tpl-btn-x{grid-column:2/3}
+.tpl-count.bad{color:var(--red,#C62828);font-weight:600}
+.pbtn svg{width:14px;height:14px;margin-inline-end:4px;vertical-align:-2px}
+fieldset.tpl-form{min-width:0;margin:0}
+fieldset.tpl-form:disabled .tpl-fields button,fieldset.tpl-form:disabled .opt{cursor:default}
