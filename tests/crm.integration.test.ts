@@ -642,4 +642,99 @@ d("CRM rules on a real database", () => {
     expect(await bulk.bulkLeadIds(agent, { ids })).toEqual([]);
     expect(await bulk.bulkLeadIds(agent, { filter: { view: "all", project: proj.id } })).toEqual([]);
   });
+
+  it("WhatsApp: a new number becomes a client, a removal word removes, and a broadcast reaches only who may get it", async () => {
+    process.env.WHATSAPP_FAKE = "1";
+    const inbound = await import("@/lib/whatsapp/inbound");
+    const bc = await import("@/lib/whatsapp/broadcast");
+    const { DEFAULT_RULES } = await import("@/lib/whatsapp/rules");
+    const { leadFilters } = await import("@/lib/crm/leadViews");
+    type Me = import("@/lib/session").CurrentUser;
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.create({ data: { id: "u-wa", name: "אורנה לוי", email: "u-wa@users.meitar.invalid", roleId: role.id } });
+    const me = { id: "u-wa", name: "אורנה לוי", firstName: "אורנה", phone: null, email: "u-wa@users.meitar.invalid", roleId: role.id, roleName: "", roleKey: null, permissions: ["leads.view_all", "leads.assign", "whatsapp.send", "whatsapp.chat"] } as Me;
+    const delivery = (from: string, m: Record<string, unknown>) => ({
+      object: "whatsapp_business_account",
+      entry: [{ changes: [{ field: "messages", value: { contacts: [{ wa_id: from, profile: { name: "רונית שמש" } }], messages: [{ from, timestamp: String(Math.floor(Date.now() / 1000)), ...m }] } }] }],
+    });
+
+    // a client writes from a number the system doesn't know: a new client from "וואטסאפ", a conversation, a line on the card
+    const hello = delivery("972501119900", { id: "wamid.IN1", type: "text", text: { body: "שלום, אפשר פרטים?" } });
+    expect(await inbound.takeDelivery(hello)).toBe(0);
+    // Meta sent it twice: taken once
+    expect(await inbound.takeDelivery(hello)).toBe(0);
+    const ronit = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972501119900" } });
+    expect(ronit).toMatchObject({ name: "רונית שמש", source: "וואטסאפ" });
+    const chat = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501119900" } });
+    expect(chat).toMatchObject({ leadId: ronit.id, unread: 1, listed: true });
+    expect(await prisma.waMessage.count({ where: { chatId: chat.id, direction: "in" } })).toBe(1);
+    expect(await prisma.activity.count({ where: { leadId: ronit.id, kind: "wa", direction: "in" } })).toBe(1);
+
+    // "הסר" alone: removed at once, and the confirmation goes back to the client
+    await inbound.takeDelivery(delivery("972501119900", { id: "wamid.IN2", type: "text", text: { body: "הסר" } }));
+    expect(await prisma.lead.findUniqueOrThrow({ where: { id: ronit.id } })).toMatchObject({ optOutHow: "word", optOutAt: expect.any(Date) });
+    expect(await prisma.waMessage.count({ where: { chatId: chat.id, direction: "out", kind: "text" } })).toBe(1);
+
+    // a broadcast to one source: consent, a removal, no consent, a landline, and a number that is not on WhatsApp
+    const t = await prisma.waTemplate.create({
+      data: { name: "event_test", title: "הזמנה לאירוע", status: "APPROVED", category: "MARKETING", body: "פרסומת: היי {לקוח}, מוזמנים לאירוע ב{פרויקט}.", buttons: [{ kind: "optout", text: "הסרה מהרשימה" }] },
+    });
+    const mk = (name: string, phone: string, data: Record<string, unknown> = {}) => prisma.lead.create({ data: { name, phone, source: "בדיקת דיוור", consent: true, ...data } });
+    const noa = await mk("נועה כהן", "+972501110001");
+    const dan = await mk("דן לוי", "+972501110002");
+    await mk("אין אישור", "+972501110003", { consent: false });
+    await mk("ביקשה הסרה", "+972501110004", { optOutAt: new Date(), optOutHow: "manual" });
+    await mk("טלפון קווי", "+97235550005");
+    const gone = await mk("לא בוואטסאפ", "+972501110000");
+    const audience = { mode: "filter", filter: { source: "בדיקת דיוור" } } as const;
+    const plan = await bc.planAudience(me, { audience, skipRecent: true, marketing: true }, DEFAULT_RULES);
+    expect(plan.total).toBe(6);
+    expect(plan.excluded).toEqual({ optout: 1, consent: 1, bad: 1, recent: 0 });
+    expect([...plan.ids].sort()).toEqual([noa.id, dan.id, gone.id].sort());
+
+    const id = await bc.createDraft(me, audience);
+    await expect(bc.confirmBroadcast(me, id)).rejects.toThrow("צריך לבחור תבנית");
+    await bc.saveDraft(id, { templateId: t.id, fill: { פרויקט: { from: "lead", fallback: "הפרויקטים שלנו" } } });
+    // a Sunday morning, within the hours; after confirming there are a few seconds to change one's mind
+    const now = new Date(2026, 11, 13, 10, 0);
+    const first = await bc.confirmBroadcast(me, id, now);
+    expect(first).toEqual({ count: 3, sendAt: new Date(now.getTime() + bc.CANCEL_MS) });
+    await bc.tick(now);
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id } })).status).toBe("SCHEDULED");
+    await bc.unconfirm(id);
+    expect(await prisma.broadcastRecipient.count({ where: { broadcastId: id } })).toBe(0);
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id } })).status).toBe("DRAFT");
+
+    // confirmed again; outside the hours nothing goes out, inside it all does
+    await bc.confirmBroadcast(me, id, now);
+    await bc.tick(new Date(2026, 11, 13, 21, 0));
+    expect(await prisma.broadcastRecipient.count({ where: { broadcastId: id, status: "QUEUED" } })).toBe(3);
+    await bc.tick(new Date(now.getTime() + 15_000));
+    expect(await prisma.broadcastRecipient.count({ where: { broadcastId: id, status: "SENT" } })).toBe(3);
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id } })).status).toBe("DONE");
+    const words = await prisma.waMessage.findFirstOrThrow({ where: { broadcastId: id, chat: { leadId: noa.id } } });
+    expect(words.text).toBe("פרסומת: היי נועה, מוזמנים לאירוע בהפרויקטים שלנו.");
+    expect(await prisma.activity.count({ where: { leadId: noa.id, kind: "wa", text: "נשלח הדיוור ״דיוור חדש״" } })).toBe(1);
+
+    // Meta's answers (pretended): delivered, and "not on WhatsApp" for the number that ends in 0000
+    await new Promise((r) => setTimeout(r, 1800));
+    const after = new Map((await prisma.broadcastRecipient.findMany({ where: { broadcastId: id } })).map((r) => [r.leadId, r]));
+    expect(after.get(noa.id)?.status).toBe("DELIVERED");
+    expect(after.get(gone.id)).toMatchObject({ status: "FAILED", errorCode: 131026 });
+
+    // Dan taps the removal button: an answer to the broadcast, and a removal
+    await inbound.takeDelivery(delivery("972501110002", { id: "wamid.IN3", type: "button", context: { id: after.get(dan.id)?.waId }, button: { text: "הסרה מהרשימה", payload: "OPTOUT" } }));
+    expect(await prisma.broadcastRecipient.findUniqueOrThrow({ where: { id: after.get(dan.id)!.id } })).toMatchObject({ repliedAt: expect.any(Date), optedOutAt: expect.any(Date) });
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: dan.id } })).optOutHow).toBe("button");
+    expect((await bc.countsOf([id])).get(id)).toMatchObject({ total: 3, sent: 3, failed: 1, replied: 1, optedOut: 1 });
+    // the clients' list finds them by what came of the broadcast
+    const found = async (bcr: string) => (await prisma.lead.findMany({ where: { AND: leadFilters({ bc: id, bcr }, true) }, select: { id: true } })).map((l) => l.id);
+    expect(await found("failed")).toEqual([gone.id]);
+    expect(await found("optout")).toEqual([dan.id]);
+
+    // the next broadcast leaves them all out: two removals, no consent, two numbers WhatsApp can't reach, and Noa got one this week
+    const again = await bc.planAudience(me, { audience, skipRecent: true, marketing: true }, DEFAULT_RULES);
+    expect(again.excluded).toEqual({ optout: 2, consent: 1, bad: 2, recent: 1 });
+    expect(again.ids).toEqual([]);
+  });
 });
