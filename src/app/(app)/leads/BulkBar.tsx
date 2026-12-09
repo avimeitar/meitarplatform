@@ -21,6 +21,8 @@ export type BulkLists = {
   canEdit: boolean;
   canAssign: boolean;
   canArchive: boolean;
+  /** WhatsApp to many clients at once: only the system administrators. Everyone else sends to one client at a time. */
+  canMessage: boolean;
 };
 
 type Kind = "status" | "owner" | "project" | "source" | "next" | "note" | "campaign" | "consent" | "wa" | "archive";
@@ -60,7 +62,7 @@ export function BulkBar({ rows, sel, clear, total, filter, lists }: { rows: Lead
     ...(lists.canEdit ? (["status"] as Kind[]) : []),
     ...(lists.canAssign ? (["owner"] as Kind[]) : []),
     ...(lists.canEdit ? (["project", "source", "next", "note", "campaign", "consent"] as Kind[]) : []),
-    ...(!everything ? (["wa"] as Kind[]) : []),
+    ...(!everything && lists.canMessage ? (["wa"] as Kind[]) : []),
     ...(lists.canArchive ? (["archive"] as Kind[]) : []),
   ];
   const open = (k: Kind) =>

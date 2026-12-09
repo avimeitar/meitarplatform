@@ -5,20 +5,23 @@ import { createRoleAction, deleteRoleAction, updateRoleAction } from "@/app/acti
 import { Icon } from "@/components/Icon";
 import { useDrawer } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
-import type { Permission } from "@/lib/permissions";
+import type { Permission, PermissionItem } from "@/lib/permissions";
 
 export type RoleView = { id: string; name: string; description: string; locked: boolean; builtIn: boolean; users: number; permissions: Permission[]; editable: boolean };
-type Group = { group: string; items: { key: Permission; label: string }[] };
+type Group = { group: string; items: PermissionItem[] };
 
 export function RolesScreen({ roles, groups, mine }: { roles: RoleView[]; groups: Group[]; mine: Permission[] }) {
   const drawer = useDrawer();
+  const runner = useRunner();
+  // the cell being saved, so a double click doesn't send twice
+  const [busy, setBusy] = useState<string | null>(null);
   const open = (r?: RoleView) => drawer.open({ title: r ? r.name : "תפקיד חדש", content: <RoleForm role={r} groups={groups} mine={mine} /> });
   return (
     <section>
       <div className="page-head">
         <div>
           <h1>הרשאות</h1>
-          <p className="sub">כל משתמש מקבל תפקיד, והתפקיד קובע מה מותר לו. אפשר לשנות כל תפקיד חוץ ממנהל מערכת, שתמיד יכול הכול.</p>
+          <p className="sub">כל משתמש מקבל תפקיד, והתפקיד קובע מה מותר לו. לחיצה על ״כן״ או ״לא״ בטבלה משנה את ההרשאה מיד, לכל המשתמשים בתפקיד. מנהל מערכת תמיד יכול הכול.</p>
         </div>
         <div className="head-actions">
           <button type="button" className="btn primary" onClick={() => open()}>
@@ -50,12 +53,38 @@ export function RolesScreen({ roles, groups, mine }: { roles: RoleView[]; groups
                 </tr>
                 {g.items.map((it) => (
                   <tr key={it.key}>
-                    <td>{it.label}</td>
+                    <td>
+                      {it.label}
+                      {it.adminOnly && <small className="perm-admin">רק מנהל מערכת</small>}
+                    </td>
                     {roles.map((r) => {
-                      const yes = r.permissions.includes(it.key);
+                      const yes = r.locked || r.permissions.includes(it.key);
+                      const id = r.id + ":" + it.key;
+                      // what can change here: a role the person may edit, a permission they have, and not one kept for the system administrators
+                      const why = r.locked ? "למנהל מערכת יש תמיד הכול" : it.adminOnly ? "רק מנהל מערכת" : !r.editable ? "אין לך הרשאה לשנות את התפקיד הזה" : !mine.includes(it.key) ? "אין לך את ההרשאה הזו, ולכן אי אפשר לתת אותה" : null;
+                      const toggle = async () => {
+                        setBusy(id);
+                        const permissions = yes ? r.permissions.filter((p) => p !== it.key) : [...r.permissions, it.key];
+                        await runner(updateRoleAction(r.id, { name: r.name, description: r.description, permissions }));
+                        setBusy(null);
+                      };
                       return (
                         <td key={r.id} className={yes ? "yes" : "no"}>
-                          {yes ? "כן" : "לא"}
+                          {why ? (
+                            <span title={why}>{yes ? "כן" : "לא"}</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className={"perm-tg" + (yes ? " on" : "")}
+                              aria-pressed={yes}
+                              aria-label={`${it.label}, ${r.name}: ${yes ? "כן. לחיצה תבטל" : "לא. לחיצה תאפשר"}`}
+                              title={yes ? "לחיצה תבטל את ההרשאה" : "לחיצה תאפשר את ההרשאה"}
+                              disabled={busy !== null}
+                              onClick={toggle}
+                            >
+                              {busy === id ? "…" : yes ? "כן" : "לא"}
+                            </button>
+                          )}
                         </td>
                       );
                     })}
@@ -67,7 +96,7 @@ export function RolesScreen({ roles, groups, mine }: { roles: RoleView[]; groups
         </table>
       </div>
       <p className="muted" style={{ marginTop: 10 }}>
-        לחיצה על שם התפקיד פותחת אותו לעריכה. אפשר לתת לתפקיד רק הרשאות שיש לך.
+        לחיצה על שם התפקיד פותחת אותו לעריכה מלאה: שם, תיאור והרשאות. אפשר לתת לתפקיד רק הרשאות שיש לך.
       </p>
     </section>
   );
@@ -128,7 +157,7 @@ function RoleForm({ role, groups, mine }: { role?: RoleView; groups: Group[]; mi
         groups.map((g) => (
           <fieldset key={g.group} className="perm-group">
             <legend>{g.group}</legend>
-            {g.items.map((it) => {
+            {g.items.filter((it) => !it.adminOnly).map((it) => {
               const allowed = mine.includes(it.key);
               return (
                 <label key={it.key} className={"check perm-row" + (allowed ? "" : " is-off")}>

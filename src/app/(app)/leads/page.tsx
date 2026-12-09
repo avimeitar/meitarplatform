@@ -516,6 +516,7 @@ export default async function LeadsPage({
               canEdit: can(u, "leads.edit"),
               canAssign: can(u, "leads.assign"),
               canArchive: can(u, "archive.manage"),
+              canMessage: can(u, "leads.bulk_message"),
             }}
             total={total}
             filter={{ ...current, ...(q ? { q } : {}) }}
