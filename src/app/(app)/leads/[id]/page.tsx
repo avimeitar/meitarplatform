@@ -3,8 +3,10 @@ import { Icon } from "@/components/Icon";
 import { archivedClient } from "@/lib/archive";
 import { notFound } from "next/navigation";
 import { openTaskWhere, taskRow } from "@/lib/crm/views";
+import { fD } from "@/lib/crm/dates";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
+import { OPT_OUT_LABEL } from "@/lib/whatsapp/optout";
 import { can, requirePageUser } from "@/lib/session";
 import { LeadCard, type LeadCardData } from "./LeadCard";
 
@@ -24,10 +26,12 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     },
   });
   if (!l || (!can(u, "leads.view_all") && l.ownerId !== u.id)) notFound();
-  const [tasks, projects, people] = await Promise.all([
+  const chats = can(u, "whatsapp.chat");
+  const [tasks, projects, people, chat] = await Promise.all([
     prisma.task.findMany({ where: openTaskWhere({ leadId: l.id }), orderBy: { dueAt: "asc" }, include: { user: { select: { name: true } }, lead: { select: { name: true } } } }),
     prisma.project.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true } }),
     prisma.user.findMany({ where: { active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    chats ? prisma.waChat.findUnique({ where: { leadId: l.id }, select: { unread: true } }) : null,
   ]);
   const data: LeadCardData = {
     id: l.id,
@@ -48,6 +52,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     createdAt: l.createdAt.toISOString(),
     inquiries: l._count.inquiries,
     consent: l.consent,
+    consentNote: l.consent ? [l.consentFrom, l.consentAt ? fD(l.consentAt) + "." + l.consentAt.getFullYear() : null].filter(Boolean).join(", ") : "",
+    optOut: l.optOutAt ? [OPT_OUT_LABEL[l.optOutHow ?? ""], fD(l.optOutAt) + "." + l.optOutAt.getFullYear()].filter(Boolean).join(", ") : null,
+    waUnread: chats ? (chat?.unread ?? 0) : null,
     activities: l.activities.map((a) => ({ id: a.id, kind: a.kind, direction: a.direction, text: a.text, auto: a.auto, tags: a.tags, userName: a.user?.name ?? null, createdAt: a.createdAt.toISOString() })),
     meetings: l.meetings.map((m) => ({
       id: m.id,
