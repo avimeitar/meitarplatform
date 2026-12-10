@@ -8,6 +8,7 @@ import {
   createdRange,
   FILTER_KEYS,
   leadsQuery,
+  withoutLevel,
   MEETING,
   NEXT,
   SORTS,
@@ -36,7 +37,7 @@ import {
 } from "./ViewsPanel";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
-import { can, requirePageUser } from "@/lib/session";
+import { can, isManagement, requirePageUser } from "@/lib/session";
 import { LeadsTable, type ColumnSorts, type LeadRow } from "./LeadsTable";
 import { AutoSubmitForm } from "@/components/ui/AutoSubmitForm";
 import { LEVEL_ORDER, LEVELS } from "@/lib/crm/score";
@@ -50,9 +51,11 @@ export default async function LeadsPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const u = await requirePageUser();
-  const sp = await searchParams;
+  // the client's level: system administrators only
+  const admin = isManagement(u);
+  const sp = admin ? await searchParams : withoutLevel(await searchParams);
   // what changed since the last round is scored before the list is read, so the levels on it are current
-  await rescoreStale(300).catch((e) => console.error("[score]", e));
+  if (admin) await rescoreStale(300).catch((e) => console.error("[score]", e));
   const { manager, viewKeys, view, q, scope, where, orderBy } = leadsQuery(
     u,
     sp,
@@ -366,6 +369,7 @@ export default async function LeadsPage({
                       ...ST_ORDER.map((x) => [x, ST[x].l] as [string, string]),
                     ]}
                   />
+                  {admin && (
                   <Pick
                     label="רמת לקוח"
                     name="level"
@@ -375,6 +379,7 @@ export default async function LeadsPage({
                       ...LEVEL_ORDER.map((x) => [x, (LEVELS[x].icon && x !== "unknown" ? LEVELS[x].icon + " " : "") + LEVELS[x].l] as [string, string]),
                     ]}
                   />
+                  )}
                   {manager && (
                     <Pick
                       label="מנהל לקוח"
@@ -473,7 +478,7 @@ export default async function LeadsPage({
                     label="מיון"
                     name="sort"
                     value={sp.sort}
-                    options={[["", "לפי התצוגה"], ...Object.entries(SORTS)]}
+                    options={[["", "לפי התצוגה"], ...Object.entries(SORTS).filter(([k]) => admin || !k.startsWith("level"))]}
                   />
                   <div className="fgrid-foot">
                     {!manager && (
@@ -521,6 +526,7 @@ export default async function LeadsPage({
             </p>
           )}
           <LeadsTable
+            showLevel={admin}
             rows={data}
             canBulk={manager && can(u, "leads.bulk")}
             bulk={{

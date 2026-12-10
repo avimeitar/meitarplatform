@@ -6,7 +6,7 @@ import { ensureScore } from "@/lib/crm/scoreStore";
 import { openTaskWhere, taskRow } from "@/lib/crm/views";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
-import { can, requirePageUser } from "@/lib/session";
+import { can, isManagement, requirePageUser } from "@/lib/session";
 import { LeadCard, type LeadCardData } from "./LeadCard";
 
 export const metadata = { title: "כרטיס לקוח" };
@@ -65,7 +65,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       canEdit: m.setById === u.id || m.hostId === u.id || l.ownerId === u.id || can(u, "meetings.manage_all"),
     })),
     tasks: tasks.map(taskRow),
-    score: l.score,
+    // the client's level: system administrators only
+    score: isManagement(u) ? l.score : null,
   };
   // a client who was here before: only the system administrators see the archive
   const archived = can(u, "archive.manage") ? await archivedClient(l.phone) : null;

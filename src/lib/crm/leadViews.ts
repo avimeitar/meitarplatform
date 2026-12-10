@@ -1,6 +1,6 @@
 // The views and filters of the leads list, shared by the screen and its Excel export, so the file matches what is on screen.
 import type { Prisma } from "@/generated/prisma/client";
-import { can, type CurrentUser } from "@/lib/session";
+import { can, isManagement, type CurrentUser } from "@/lib/session";
 import { isLeadStatus, OPEN_STATUSES } from "./constants";
 import { addDays, monthStart, sod, weekStart } from "./dates";
 import { leadScope } from "./views";
@@ -203,8 +203,14 @@ export function leadFilters(sp: Params, manager: boolean, now = new Date()): Pri
   return filters;
 }
 
+/** The client's level is for system administrators only: for anyone else its filter and its order are dropped. */
+export function withoutLevel(sp: Params): Params {
+  return { ...sp, level: undefined, sort: sp.sort?.startsWith("level") ? undefined : sp.sort };
+}
+
 /** Which view is shown, the search, the filters, and the query for the rows. */
-export function leadsQuery(u: CurrentUser, sp: Params) {
+export function leadsQuery(u: CurrentUser, given: Params) {
+  const sp = isManagement(u) ? given : withoutLevel(given);
   const manager = can(u, "leads.assign");
   const viewKeys = (manager ? MANAGER_VIEWS : AGENT_VIEWS).filter((k) => k !== "all" || can(u, "leads.view_all"));
   const asked = RENAMED[sp.view ?? ""] ?? sp.view ?? "";
