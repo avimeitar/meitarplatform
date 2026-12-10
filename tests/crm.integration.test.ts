@@ -738,3 +738,88 @@ d("CRM rules on a real database", () => {
     expect(again.ids).toEqual([]);
   });
 });
+
+d("automations, campaign costs and Meta events on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  let auto: typeof import("@/lib/automations");
+  let capi: typeof import("@/lib/capi");
+  let camp: typeof import("@/lib/crm/campaigns");
+  // Sunday 13.12.2026 at 10:00, inside the sending hours
+  const now = new Date(2026, 11, 13, 10, 0);
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000);
+  let tplId = "";
+  let mktId = "";
+
+  beforeAll(async () => {
+    process.env.WHATSAPP_FAKE = "1";
+    process.env.META_CAPI_FAKE = "1";
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    auto = await import("@/lib/automations");
+    capi = await import("@/lib/capi");
+    camp = await import("@/lib/crm/campaigns");
+    await prisma.$executeRawUnsafe('TRUNCATE "AutomationRun", "CampaignCost", "WaMessage", "WaChat", "WaTemplate", "Lead", "Meeting", "Inquiry", "Setting" CASCADE');
+    tplId = (await prisma.waTemplate.create({ data: { name: "auto_t", title: "שירות", category: "UTILITY", status: "APPROVED", body: "שלום {לקוח}, נתראה ב{יום} בשעה {שעה}" } })).id;
+    mktId = (await prisma.waTemplate.create({ data: { name: "auto_m", title: "שיווק", category: "MARKETING", status: "APPROVED", body: "שלום {לקוח}, תודה שפנית" } })).id;
+  });
+
+  const lead = (phone: string, x: Record<string, unknown> = {}) => prisma.lead.create({ data: { name: "דנה כהן", phone, source: "פייסבוק", createdAt: ago(30), ...x } });
+
+  it("a welcome goes once to each new lead, and a marketing one skips a lead without consent", async () => {
+    await auto.setAuto("welcome", { on: true, templateId: mktId }, ago(120));
+    const old = await lead("+972500000201", { createdAt: ago(200) });
+    const yes = await lead("+972500000202", { consent: true });
+    const no = await lead("+972500000203");
+    await auto.runAutomations(now);
+    await auto.runAutomations(now);
+    const runs = await prisma.automationRun.findMany({ where: { kind: "welcome" } });
+    expect(runs.find((r) => r.leadId === old.id)).toBeUndefined();
+    expect(runs.find((r) => r.leadId === yes.id)?.status).toBe("SENT");
+    expect(runs.find((r) => r.leadId === no.id)?.status).toBe("SKIPPED");
+    expect(await prisma.waMessage.count({ where: { chat: { leadId: yes.id } } })).toBe(1);
+    const act = await prisma.activity.findFirst({ where: { leadId: yes.id, kind: "wa" } });
+    expect(act?.auto).toContain("אוטומציה");
+    await auto.setAuto("welcome", { on: false, templateId: mktId });
+  });
+
+  it("a meeting gets its confirmation, again when moved, and no 2-hour reminder right after", async () => {
+    await auto.setAuto("meetSet", { on: true, templateId: tplId }, ago(60));
+    await auto.setAuto("meet2h", { on: true, templateId: tplId }, ago(60));
+    const l = await lead("+972500000204");
+    const m = await prisma.meeting.create({ data: { leadId: l.id, startAt: new Date(now.getTime() + 90 * 60_000), place: "זום", createdAt: ago(5), updatedAt: ago(5) } });
+    await auto.runAutomations(now);
+    const msgs = await prisma.waMessage.findMany({ where: { chat: { leadId: l.id } } });
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].text).toContain("11:30");
+    expect((await prisma.automationRun.findFirst({ where: { kind: "meet2h", meetingId: m.id } }))?.status).toBe("SKIPPED");
+    await prisma.meeting.update({ where: { id: m.id }, data: { startAt: new Date(now.getTime() + 26 * 3600_000), updatedAt: ago(1) } });
+    await auto.runAutomations(now);
+    expect(await prisma.automationRun.count({ where: { kind: "meetSet", meetingId: m.id, status: "SENT" } })).toBe(2);
+    await auto.setAuto("meetSet", { on: false, templateId: tplId });
+    await auto.setAuto("meet2h", { on: false, templateId: tplId });
+  });
+
+  it("the campaign report counts each lead in its month and campaign, with the cost", async () => {
+    const month = camp.monthOf(now);
+    const a = await lead("+972500000205", { status: "won", closedAt: ago(5) });
+    await prisma.inquiry.create({ data: { leadId: a.id, source: "פייסבוק", campaign: "דירות בכפר סבא", payload: { meta: { leadgen_id: "1234567890123456" } } } });
+    const b = await lead("+972500000206", { status: "meet" });
+    await prisma.inquiry.create({ data: { leadId: b.id, source: "פייסבוק", campaign: "דירות בכפר סבא" } });
+    await prisma.meeting.create({ data: { leadId: b.id, startAt: new Date(now.getTime() + 3 * 86400_000), place: "זום", createdAt: ago(10), updatedAt: ago(10) } });
+    await camp.setCost("campaign", "דירות בכפר סבא", month, 2000);
+    const rows = await camp.campaignReport("campaign", month);
+    const r = rows.find((x) => x.name === "דירות בכפר סבא")!;
+    expect(r).toMatchObject({ cost: 2000, leads: 2, meetings: 2, held: 1, deals: 1 });
+    expect(camp.per(r.cost, r.leads)).toBe(1000);
+    const bySource = await camp.campaignReport("source", month);
+    expect(bySource.find((x) => x.name === "פייסבוק")!.leads).toBeGreaterThanOrEqual(2);
+
+    // the deal goes back to Meta once, only for the client from a Meta form
+    await capi.saveCapi({ on: true, datasetId: "111", token: "tok", testCode: "" }, ago(60));
+    expect(await capi.capiTick(now)).toBe(1);
+    expect(await capi.capiTick(now)).toBe(0);
+    const run = await prisma.automationRun.findUnique({ where: { key: `capi:won:${a.id}` } });
+    expect(run?.status).toBe("SENT");
+    expect(await prisma.automationRun.count({ where: { kind: "capi", leadId: b.id } })).toBe(0);
+  });
+});

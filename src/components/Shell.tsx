@@ -46,6 +46,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/performance", label: "ביצועים", icon: "chart", need: ["reports.view"] },
       { href: "/projects", label: "פרויקטים", icon: "grid", need: ["reports.view"] },
       { href: "/deals", label: "עסקאות סגורות", icon: "key", need: ["reports.view"] },
+      { href: "/campaigns", label: "עלות לליד ולעסקה", icon: "mega", admin: true },
     ],
   },
   {
@@ -53,6 +54,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { href: "/users", label: "משתמשים", icon: "users", need: ["users.manage"] },
       { href: "/roles", label: "הרשאות", icon: "shield", need: ["roles.manage"] },
+      { href: "/automations", label: "אוטומציות", icon: "zap", admin: true },
       { href: "/intake", label: "קליטת לידים", icon: "link", need: ["settings.manage"] },
       { href: "/settings", label: "רשימות והגדרות", icon: "filter", need: ["lists.manage"] },
       { href: "/import", label: "ייבוא מפיירברי", icon: "upload", need: ["leads.import"] },
