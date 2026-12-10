@@ -4,10 +4,12 @@ import { Agenda } from "@/components/crm/Agenda";
 import { AssignButtons, AutoAssignAll } from "@/components/crm/AssignButtons";
 import { LeadLink, nOf, Owner, StatusPill } from "@/components/crm/bits";
 import { TaskList } from "@/components/crm/TaskList";
+import { TeamTable } from "@/components/crm/TeamTable";
+import { teamToday } from "@/lib/crm/team";
 import { dayLabel, MON, relTime, WD } from "@/lib/crm/dates";
 import { agentHome, managerDashboard } from "@/lib/crm/views";
 import { performance, periodOf, type RepRow } from "@/lib/crm/performance";
-import { can, requirePageUser } from "@/lib/session";
+import { can, isManagement, requirePageUser } from "@/lib/session";
 
 export const metadata = { title: "ראשי" };
 
@@ -110,7 +112,7 @@ async function AgentHome() {
 
 async function ManagerHome({ days }: { days: number }) {
   const u = await requirePageUser("reports.view");
-  const [d, perf] = await Promise.all([managerDashboard(days), performance(periodOf({ p: "month" }), { projectId: null, source: null, repId: null })]);
+  const [d, perf, team] = await Promise.all([managerDashboard(days), performance(periodOf({ p: "month" }), { projectId: null, source: null, repId: null }), isManagement(u) ? teamToday() : Promise.resolve(null)]);
   const unassigned = d.unassignedIds;
   const canAssign = can(u, "leads.assign");
   const night = new Date(d.nightStart);
@@ -154,6 +156,17 @@ async function ManagerHome({ days }: { days: number }) {
           </span>
         )}
       </div>
+      {team && (
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-head">
+          <h2>הנציגים היום</h2>
+          <Link className="link" href="/team">
+            לחיצה על נציג פותחת את כל הנתונים שלו
+          </Link>
+        </div>
+        <TeamTable rows={team} />
+      </div>
+      )}
       <div className="grid-2 wide" style={{ marginTop: 0 }}>
         <div className="panel" id="night">
           <div className="panel-head">

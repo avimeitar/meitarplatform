@@ -47,6 +47,7 @@ model User {
   shifts            WorkShift[]        @relation("ShiftUser")
   signDevices       SignDevice[]       @relation("SignDeviceUser")
   pushSubscriptions PushSubscription[] @relation("PushUser")
+  activeSpans       ActiveSpan[]       @relation("ActiveSpanUser")
 
   @@index([roleId])
   @@map("user")
@@ -758,4 +759,17 @@ model WaMessage {
 
   @@index([chatId, createdAt])
   @@index([broadcastId])
+}
+
+// Time someone was actually using the system: touches (a key, a tap, a click, scrolling) a few minutes apart
+// make one span; a longer pause starts a new one. Kept by minute: startAt and endAt are the first and the last
+// minute with a touch, so a span lasts endAt - startAt + 1 minute.
+model ActiveSpan {
+  id      String   @id @default(cuid())
+  userId  String
+  user    User     @relation("ActiveSpanUser", fields: [userId], references: [id], onDelete: Cascade)
+  startAt DateTime
+  endAt   DateTime
+
+  @@index([userId, endAt])
 }
