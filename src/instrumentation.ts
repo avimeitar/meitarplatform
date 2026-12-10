@@ -17,5 +17,8 @@ export async function register() {
     // every client's level, kept up to date
     const { startScoring } = await import("./lib/crm/scoreStore");
     startScoring();
+    // automatic WhatsApp messages, alerts and the daily summary, and the stages reported back to Meta
+    const { startAutomations } = await import("./lib/automations");
+    startAutomations();
   }
 }
