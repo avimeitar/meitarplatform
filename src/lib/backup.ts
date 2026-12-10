@@ -43,6 +43,8 @@ export const BACKUP_TABLES = [
   "auditLog",
   "archiveBatch",
   "archiveRecord",
+  "automationRun",
+  "campaignCost",
 ] as const;
 type Table = (typeof BACKUP_TABLES)[number];
 

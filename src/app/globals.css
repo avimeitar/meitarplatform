@@ -1313,3 +1313,39 @@ a.cev,a.mev{text-decoration:none}
 .sc-next{margin:10px 0 0;padding:8px 10px;border-radius:9px;background:#F3F6FB}
 .sc-how{margin:8px 0 0;font-size:var(--fs-1)}
 .leads td.c-level{white-space:nowrap}
+
+/* automations */
+.auto-warn{background:#FFF7E6;border:1px solid #F3D9A4;color:#7A5200;border-radius:10px;padding:10px 14px;margin-bottom:14px}
+.auto-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.auto-card{display:flex;flex-direction:column;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.auto-card.on{border-color:var(--wa);box-shadow:inset 3px 0 0 var(--wa)}
+.auto-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.auto-top b{display:block;color:var(--navy)}
+.auto-top small{display:block;color:var(--ink-3);font-size:var(--fs-1);margin-top:2px}
+.auto-switch{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-1);color:var(--ink-2);white-space:nowrap;cursor:pointer}
+.auto-switch input{width:18px;height:18px;accent-color:var(--wa)}
+.auto-card .fld{margin:0}
+.auto-body{white-space:pre-wrap;background:#F6F8FC;border-radius:8px;padding:8px 10px;color:var(--ink-2)}
+.auto-week{font-size:var(--fs-1);margin-top:auto}
+.auto-bad{color:#B42318}
+.auto-note{font-size:var(--fs-1);margin:10px 2px 18px}
+.auto-capi{margin-bottom:18px}
+.auto-capi p{margin:0 0 12px;line-height:1.6}
+.auto-capi-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:end}
+.auto-capi-form .row-end{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.auto-log .panel-head{padding:16px 20px 0}
+.auto-detail{white-space:normal!important;max-width:420px;color:var(--ink-2);font-size:var(--fs-1)}
+.tag.auto-ok{background:var(--wa-50);color:var(--wa)}
+.tag.auto-bad{background:#FDECEA;color:#B42318}
+.tag.auto-wait{background:#FFF4E0;color:#8A5A00}
+
+/* campaign costs */
+.cc-month{display:inline-flex;align-items:center;height:30px;padding:0 12px;font-weight:600;color:var(--navy);font-size:var(--fs-1)}
+.cc-table .cc-name{white-space:normal;max-width:260px}
+.cc-per{color:var(--ink-3)}
+.cc-cost{display:inline-flex;align-items:center;gap:4px;color:var(--ink-3)}
+.cc-cost input{width:96px;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:8px;text-align:end;font-variant-numeric:tabular-nums}
+.cc-empty{padding:16px 20px}
+.cc-add{margin-top:12px}
+.cc-add-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:12px}
+.cc-add-form .fld{margin:0}

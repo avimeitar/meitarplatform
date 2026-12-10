@@ -788,3 +788,35 @@ model LeadScore {
 
   @@index([level])
 }
+
+/// One automatic action: a WhatsApp message, an alert, a summary or an event sent to Meta. The key makes each happen once.
+model AutomationRun {
+  id        String   @id @default(cuid())
+  /// e.g. "welcome:<leadId>", "meet2h:<meetingId>:<startAt>", "capi:held:<leadId>"
+  key       String   @unique
+  kind      String
+  leadId    String?
+  meetingId String?
+  /// SENDING | SENT | FAILED | SKIPPED
+  status    String
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([kind, createdAt])
+}
+
+/// What a campaign or a source cost in one month, in shekels.
+model CampaignCost {
+  id        String   @id @default(cuid())
+  /// campaign | source
+  kind      String
+  name      String
+  /// YYYY-MM
+  month     String
+  amount    Int
+  updatedAt DateTime @updatedAt
+
+  @@unique([kind, name, month])
+  @@index([month])
+}
