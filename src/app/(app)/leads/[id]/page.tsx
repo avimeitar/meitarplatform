@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Icon } from "@/components/Icon";
 import { archivedClient } from "@/lib/archive";
 import { notFound } from "next/navigation";
+import { ensureScore } from "@/lib/crm/scoreStore";
 import { openTaskWhere, taskRow } from "@/lib/crm/views";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
@@ -13,6 +14,8 @@ export const metadata = { title: "כרטיס לקוח" };
 export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
   const u = await requirePageUser();
   const { id } = await params;
+  // a change on the card shows in its level right away
+  await ensureScore(id).catch((e) => console.error("[score]", e));
   const l = await prisma.lead.findUnique({
     where: { id },
     include: {
@@ -21,6 +24,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       activities: { orderBy: { createdAt: "desc" }, take: 150, include: { user: { select: { name: true } } } },
       meetings: { orderBy: { startAt: "desc" }, include: { setBy: { select: { name: true } }, host: { select: { name: true } }, project: { select: { name: true } } } },
       _count: { select: { inquiries: true } },
+      score: { select: { level: true, points: true, reasons: true, nextStep: true } },
     },
   });
   if (!l || (!can(u, "leads.view_all") && l.ownerId !== u.id)) notFound();
@@ -61,6 +65,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       canEdit: m.setById === u.id || m.hostId === u.id || l.ownerId === u.id || can(u, "meetings.manage_all"),
     })),
     tasks: tasks.map(taskRow),
+    score: l.score,
   };
   // a client who was here before: only the system administrators see the archive
   const archived = can(u, "archive.manage") ? await archivedClient(l.phone) : null;

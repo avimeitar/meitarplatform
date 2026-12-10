@@ -39,6 +39,8 @@ import { formatPhone } from "@/lib/phone";
 import { can, requirePageUser } from "@/lib/session";
 import { LeadsTable, type ColumnSorts, type LeadRow } from "./LeadsTable";
 import { AutoSubmitForm } from "@/components/ui/AutoSubmitForm";
+import { LEVEL_ORDER, LEVELS } from "@/lib/crm/score";
+import { rescoreStale } from "@/lib/crm/scoreStore";
 
 export const metadata = { title: "לקוחות" };
 
@@ -49,6 +51,8 @@ export default async function LeadsPage({
 }) {
   const u = await requirePageUser();
   const sp = await searchParams;
+  // what changed since the last round is scored before the list is read, so the levels on it are current
+  await rescoreStale(300).catch((e) => console.error("[score]", e));
   const { manager, viewKeys, view, q, scope, where, orderBy } = leadsQuery(
     u,
     sp,
@@ -86,6 +90,7 @@ export default async function LeadsPage({
       include: {
         project: { select: { name: true } },
         owner: { select: { name: true } },
+        score: { select: { level: true, points: true } },
       },
     }),
     prisma.lead.count({ where }),
@@ -155,6 +160,8 @@ export default async function LeadsPage({
         : null,
     created: createdText(l.createdAt),
     createdIso: l.createdAt.toISOString(),
+    level: l.score?.level ?? null,
+    points: l.score?.points ?? null,
   }));
 
   const keep = (extra: Record<string, string | undefined>) => {
@@ -357,6 +364,15 @@ export default async function LeadsPage({
                     options={[
                       ["", "כל הסטטוסים"],
                       ...ST_ORDER.map((x) => [x, ST[x].l] as [string, string]),
+                    ]}
+                  />
+                  <Pick
+                    label="רמת לקוח"
+                    name="level"
+                    value={sp.level}
+                    options={[
+                      ["", "כל הרמות"],
+                      ...LEVEL_ORDER.map((x) => [x, (LEVELS[x].icon && x !== "unknown" ? LEVELS[x].icon + " " : "") + LEVELS[x].l] as [string, string]),
                     ]}
                   />
                   {manager && (

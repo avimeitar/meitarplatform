@@ -26,6 +26,7 @@ export function TeamTable({ rows }: { rows: TeamRow[] }) {
             <th>נציג</th>
             <th>משמרת</th>
             <th>לקוחות פתוחים</th>
+            <th>🔥 חמים</th>
             <th>חדשים שלא טופלו</th>
             <th>באיחור</th>
             <th>שיחות היום</th>
@@ -47,6 +48,9 @@ export function TeamTable({ rows }: { rows: TeamRow[] }) {
               <td>{r.inShift && r.shiftStart ? <span className="team-on">מ-{fT(new Date(r.shiftStart))}</span> : <span className="muted">לא במשמרת</span>}</td>
               <td>
                 <N n={r.open} href={leads(r.id, "all")} />
+              </td>
+              <td>
+                <N n={r.levels.hot ?? 0} href={`${leads(r.id, "all")}&level=hot`} />
               </td>
               <td>
                 <N n={r.untouched} href={leads(r.id, "untouched")} warn />

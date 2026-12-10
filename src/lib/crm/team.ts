@@ -29,6 +29,8 @@ export type TeamRow = {
   /** minutes of real work in the system today, and when it was last touched */
   activeMin: number;
   lastTouchAt: string | null;
+  /** open clients by level: hot, warm, cold, unknown */
+  levels: Record<string, number>;
 };
 
 /** The people the team screen is about: agents and sales managers, not system administrators. */
@@ -74,7 +76,16 @@ export async function teamToday(now = new Date()): Promise<TeamRow[]> {
     prisma.workShift.findMany({ where: { userId: { in: ids }, endAt: null }, orderBy: { startAt: "desc" }, select: { userId: true, startAt: true } }),
     prisma.activity.groupBy({ by: ["userId"], where: { userId: { in: ids } }, _max: { createdAt: true } }),
   ]);
-  const touched = await spansIn(ids, today, tomorrow);
+  const [touched, levelRows] = await Promise.all([
+    spansIn(ids, today, tomorrow),
+    prisma.$queryRaw<{ ownerId: string; level: string; n: number }[]>`
+      SELECT l."ownerId", COALESCE(s.level, 'unknown') AS level, COUNT(*)::int AS n
+      FROM "Lead" l LEFT JOIN "LeadScore" s ON s."leadId" = l.id
+      WHERE l."ownerId" = ANY(${ids}) AND l.status = ANY(${OPEN_STATUSES as string[]})
+      GROUP BY 1, 2`,
+  ]);
+  const levelsOf = new Map<string, Record<string, number>>();
+  for (const r of levelRows) levelsOf.set(r.ownerId, { ...(levelsOf.get(r.ownerId) ?? {}), [r.level]: r.n });
   const openBy = by(open, (r) => r.ownerId);
   const untouchedBy = by(untouched, (r) => r.ownerId);
   const lateBy = by(late, (r) => r.ownerId);
@@ -115,6 +126,7 @@ export async function teamToday(now = new Date()): Promise<TeamRow[]> {
       meetingsToday: meetingsToday.get(p.id)?.size ?? 0,
       lateTasks: lateTasksBy.get(p.id) ?? 0,
       lastActionAt: lastAt ? lastAt.toISOString() : null,
+      levels: levelsOf.get(p.id) ?? {},
       activeMin: mergeSpans(touched.get(p.id) ?? []).reduce((n, x) => n + spanMinutes(x), 0),
       lastTouchAt: (() => {
         const sp = touched.get(p.id);

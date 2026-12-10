@@ -10,5 +10,8 @@ export async function register() {
     // Facebook and Instagram leads the webhook may have missed (only once a Meta app is set)
     const { startMetaPull } = await import("./lib/metaLeads");
     startMetaPull();
+    // every client's level, kept up to date
+    const { startScoring } = await import("./lib/crm/scoreStore");
+    startScoring();
   }
 }

@@ -211,6 +211,7 @@ model Lead {
   tasks       Task[]
   inquiries   Inquiry[]
   assignments LeadAssignment[]
+  score       LeadScore?
 
   @@index([status])
   @@index([ownerId])
@@ -602,4 +603,18 @@ model ActiveSpan {
   endAt   DateTime
 
   @@index([userId, endAt])
+}
+
+// How hot a lead is (lib/crm/score): worked out from what is recorded on it, again whenever the lead changes
+// and once a day for open leads (time without contact counts).
+model LeadScore {
+  leadId   String   @id
+  lead     Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  level    String // hot | warm | cold | unknown | closed
+  points   Int
+  reasons  String[]
+  nextStep String?
+  scoredAt DateTime @default(now())
+
+  @@index([level])
 }

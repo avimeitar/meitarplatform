@@ -4,6 +4,7 @@ import { can, type CurrentUser } from "@/lib/session";
 import { isLeadStatus, OPEN_STATUSES } from "./constants";
 import { addDays, monthStart, sod, weekStart } from "./dates";
 import { leadScope } from "./views";
+import { isScoreLevel } from "./score";
 
 export type LeadView = { key: string; label: string; where: (u: CurrentUser) => Prisma.LeadWhereInput; byNext?: true };
 
@@ -49,6 +50,8 @@ export const SORTS: Record<string, string> = {
   old: "הוותיקים קודם",
   next: "לפי מתי לחזור",
   next_desc: "מתי לחזור, המאוחרים קודם",
+  level: "לפי רמה, החמים קודם",
+  level_desc: "לפי רמה, הקרים קודם",
   name: "לפי שם, א׳–ת׳",
   name_desc: "לפי שם, ת׳–א׳",
   phone: "לפי טלפון",
@@ -75,6 +78,7 @@ export const COLUMN_SORTS: Record<string, { first: string; second: string }> = {
   status: { first: "status", second: "status_desc" },
   owner: { first: "owner", second: "owner_desc" },
   next: { first: "next", second: "next_desc" },
+  level: { first: "level", second: "level_desc" },
 };
 
 /** The sort in use: the one chosen, or the view's own. */
@@ -109,6 +113,9 @@ export function leadOrder(sort: string | undefined, view: LeadView, searching: b
       return [{ status: dir }, ...then];
     case "owner":
       return [{ owner: { name: dir } }, ...then];
+    // the hottest first, then the closed and the ones with no level yet
+    case "level":
+      return [{ score: { points: desc ? "asc" : "desc" } }, ...then];
   }
   return then;
 }
@@ -126,7 +133,7 @@ function day(s: string | undefined): Date | null {
 // ---------------------------------------------------------------- the filters
 
 /** Every filter the clients list knows, as it appears in the address. The screen and its Excel export share them. */
-export const FILTER_KEYS = ["project", "source", "status", "owner", "when", "from", "to", "next", "reason", "campaign", "tries", "meeting", "consent", "email"] as const;
+export const FILTER_KEYS = ["project", "source", "status", "owner", "when", "from", "to", "next", "reason", "campaign", "tries", "meeting", "consent", "email", "level"] as const;
 /** What a saved view keeps: the built-in view it starts from, the filters, and the order. */
 export const VIEW_KEYS = ["view", ...FILTER_KEYS, "sort"] as const;
 
@@ -189,6 +196,8 @@ export function leadFilters(sp: Params, manager: boolean, now = new Date()): Pri
   else if (sp.meeting === "none") filters.push({ meetings: { none: {} } });
   if (sp.consent === "yes") filters.push({ consent: true });
   else if (sp.consent === "no") filters.push({ consent: false });
+  // the client's level; "not enough yet" also takes the ones not scored yet
+  if (sp.level && isScoreLevel(sp.level)) filters.push(sp.level === "unknown" ? { status: { in: OPEN_STATUSES }, OR: [{ score: null }, { score: { level: "unknown" } }] } : { score: { level: sp.level } });
   if (sp.email === "yes") filters.push({ email: { not: null } });
   else if (sp.email === "no") filters.push({ email: null });
   return filters;
