@@ -20,7 +20,7 @@ export const metadata = { title: "הגדרות וואטסאפ" };
 const QUALITY: Record<string, [string, string]> = { GREEN: ["גבוהה", "ok"], YELLOW: ["בינונית", "wait"], RED: ["נמוכה", "bad"] };
 const WHO: [Permission, string][] = [
   ["whatsapp.chat", "לקרוא ולענות בשיחות"],
-  ["whatsapp.send", "לשלוח דיוורים"],
+  ["whatsapp.send", "לשלוח דיוורים לכמה לקוחות יחד"],
   ["whatsapp.templates", "לערוך תבניות"],
 ];
 
@@ -184,7 +184,7 @@ export default async function WhatsAppConnectPage() {
                 .{" "}
               </>
             ) : null}
-            סוכנים ממשיכים לשלוח ללקוח מהוואטסאפ שלהם, מהשורה שלו ברשימה או מהכרטיס.
+            דיוורים שמורים למנהלי מערכת. שאר הצוות כותבים ללקוח אחד בכל פעם, במסך השיחות או מהוואטסאפ האישי, ורואים רק שיחות של לקוחות שמותר להם לראות.
           </p>
         </div>
 

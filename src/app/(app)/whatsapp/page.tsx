@@ -6,6 +6,7 @@ import { Icon } from "@/components/Icon";
 import { StatusPill } from "@/components/crm/bits";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
+import { chatScope } from "@/lib/crm/views";
 import { can, requirePageUser } from "@/lib/session";
 import { chatFor, windowEnds, windowOpen } from "@/lib/whatsapp/chat";
 import { fD, fT } from "@/lib/crm/dates";
@@ -36,7 +37,8 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
   const q = (sp.q ?? "").trim().slice(0, 60);
   const now = new Date();
 
-  const where: Prisma.WaChatWhereInput[] = [{ listed: true }];
+  // only the conversations of the clients this person sees
+  const where: Prisma.WaChatWhereInput[] = [{ listed: true }, chatScope(u)];
   if (f === "unread") where.push({ unread: { gt: 0 } });
   if (f === "mine") where.push({ lead: { ownerId: u.id } });
   if (q) {
@@ -53,12 +55,12 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
         messages: { orderBy: { createdAt: "desc" }, take: 1, select: { direction: true, status: true } },
       },
     }),
-    prisma.waChat.count({ where: { listed: true, unread: { gt: 0 } } }),
+    prisma.waChat.count({ where: { AND: [{ listed: true, unread: { gt: 0 } }, chatScope(u)] } }),
   ]);
 
   const chat = sp.c
-    ? await prisma.waChat.findUnique({
-        where: { id: sp.c },
+    ? await prisma.waChat.findFirst({
+        where: { AND: [{ id: sp.c }, chatScope(u)] },
         include: {
           lead: { include: { owner: { select: { name: true } }, project: { select: { name: true } } } },
           messages: { orderBy: { createdAt: "desc" }, take: 200 },

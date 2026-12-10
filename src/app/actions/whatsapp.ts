@@ -5,7 +5,7 @@ import { z } from "zod";
 import { run, type ActionResult } from "@/lib/action";
 import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
-import { leadScope } from "@/lib/crm/views";
+import { chatScope, leadScope } from "@/lib/crm/views";
 import { formatPhone, normalizePhone, waDigits } from "@/lib/phone";
 import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
 import { apiSendTemplate, apiSubscribeApp, WaApiError } from "@/lib/whatsapp/api";
@@ -39,10 +39,17 @@ const refresh = () => revalidatePath("/", "layout");
 
 // ---------------------------------------------------------------- conversations
 
+/** A conversation this person may see and answer: one of a client they see. */
+async function visibleChat(u: CurrentUser, chatId: string): Promise<string> {
+  const chat = await prisma.waChat.findFirst({ where: { AND: [{ id: id.parse(chatId) }, chatScope(u)] }, select: { id: true } });
+  if (!chat) throw new ActionError("השיחה לא נמצאה");
+  return chat.id;
+}
+
 export async function sendTextAction(chatId: string, text: string, replyTo?: string | null): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("whatsapp.chat");
-    await sendChatText(by(u), id.parse(chatId), String(text ?? ""), replyTo ? String(replyTo).slice(0, 200) : null);
+    await sendChatText(by(u), await visibleChat(u, chatId), String(text ?? ""), replyTo ? String(replyTo).slice(0, 200) : null);
     revalidatePath("/whatsapp");
   });
 }
@@ -51,7 +58,7 @@ export async function sendTemplateAction(chatId: string, templateId: string, cus
   return run(async () => {
     const u = await requireActionUser("whatsapp.chat");
     const values = z.record(z.string().max(30), z.string().max(200)).parse(custom ?? {});
-    await sendChatTemplate(by(u), id.parse(chatId), id.parse(templateId), values);
+    await sendChatTemplate(by(u), await visibleChat(u, chatId), id.parse(templateId), values);
     revalidatePath("/whatsapp");
     return { message: "התבנית נשלחה" };
   });
@@ -59,8 +66,8 @@ export async function sendTemplateAction(chatId: string, templateId: string, cus
 
 export async function readChatAction(chatId: string): Promise<ActionResult> {
   return run(async () => {
-    await requireActionUser("whatsapp.chat");
-    await markChatRead(id.parse(chatId));
+    const u = await requireActionUser("whatsapp.chat");
+    await markChatRead(await visibleChat(u, chatId));
     refresh();
   });
 }

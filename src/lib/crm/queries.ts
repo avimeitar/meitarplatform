@@ -6,6 +6,7 @@ import { defaultLeadOwner, defaultMeetingHost } from "@/lib/settings";
 import { can, type CurrentUser } from "@/lib/session";
 import { addDays, sod } from "./dates";
 import { buildQueue } from "./service";
+import { chatScope } from "./views";
 
 export async function shellData(u: CurrentUser) {
   const today = sod(new Date());
@@ -23,7 +24,7 @@ export async function shellData(u: CurrentUser) {
     visibleViews(u),
     defaultLeadOwner(),
     // conversations on the business WhatsApp number with messages nobody read yet
-    can(u, "whatsapp.chat") ? prisma.waChat.count({ where: { listed: true, unread: { gt: 0 } } }) : 0,
+    can(u, "whatsapp.chat") ? prisma.waChat.count({ where: { AND: [{ listed: true, unread: { gt: 0 } }, chatScope(u)] } }) : 0,
   ]);
   const shiftInfo = {
     tracked,

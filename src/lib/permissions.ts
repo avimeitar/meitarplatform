@@ -59,7 +59,6 @@ export const BUILT_IN_ROLES: Record<BuiltInRoleKey, { name: string; description:
       "projects.manage",
       "lists.manage",
       "whatsapp.chat",
-      "whatsapp.send",
       "whatsapp.templates",
     ],
   },
@@ -67,14 +66,17 @@ export const BUILT_IN_ROLES: Record<BuiltInRoleKey, { name: string; description:
     name: "סוכן",
     description: "עובד עם לקוחות, פגישות ומשימות",
     locked: false,
-    permissions: ["leads.view_all", "leads.create", "leads.edit"],
+    permissions: ["leads.view_all", "leads.create", "leads.edit", "whatsapp.chat", "whatsapp.templates"],
   },
 };
 
 export type RoleLike = { locked: boolean; permissions: string[] };
 
-/** Only the system administrators have these: they cannot be given to any other role. */
-export const ADMIN_ONLY: Permission[] = ["archive.manage", "leads.bulk_message"];
+/**
+ * Only the system administrators have these: they cannot be given to any other role. Among them, WhatsApp to many
+ * clients at once, both ways: the administrators use it for marketing, everyone else writes to one client at a time.
+ */
+export const ADMIN_ONLY: Permission[] = ["archive.manage", "leads.bulk_message", "whatsapp.send"];
 
 /** The admin role always has everything, even permissions added in a later version. */
 export function rolePermissions(role: RoleLike): Set<Permission> {

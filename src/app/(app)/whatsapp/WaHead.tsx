@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "@/components/Icon";
 import { prisma } from "@/lib/db";
+import { chatScope } from "@/lib/crm/views";
 import { can, type CurrentUser } from "@/lib/session";
 import { waConfig } from "@/lib/whatsapp/config";
 
@@ -9,7 +10,7 @@ type Tab = "inbox" | "bc" | "tpl" | "conn";
 
 /** The WhatsApp section's title and tabs, shown to each person by what they may do. */
 export async function WaHead({ u, tab, actions }: { u: CurrentUser; tab: Tab; actions?: ReactNode }) {
-  const unread = can(u, "whatsapp.chat") ? await prisma.waChat.count({ where: { listed: true, unread: { gt: 0 } } }) : 0;
+  const unread = can(u, "whatsapp.chat") ? await prisma.waChat.count({ where: { AND: [{ listed: true, unread: { gt: 0 } }, chatScope(u)] } }) : 0;
   const tabs: [Tab, string, IconName, string, boolean][] = [
     ["inbox", "/whatsapp", "wa", "שיחות", can(u, "whatsapp.chat")],
     ["bc", "/whatsapp/broadcasts", "mega", "דיוורים", can(u, "whatsapp.send")],
