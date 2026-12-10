@@ -11,7 +11,8 @@ import { repDetail } from "@/lib/crm/team";
 import { hhmm } from "@/lib/hours";
 import { fmtActive, GAP_MIN, type DaySummary } from "@/lib/presence";
 import { formatPhone } from "@/lib/phone";
-import { requirePageUser } from "@/lib/session";
+import { redirect } from "next/navigation";
+import { isManagement, requirePageUser } from "@/lib/session";
 import type { IconName } from "@/components/Icon";
 
 export const metadata = { title: "נציג" };
@@ -26,7 +27,8 @@ const KIND: Record<string, { icon: IconName; l: string }> = {
 };
 
 export default async function RepPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
-  await requirePageUser("reports.view");
+  // system administrators only: active time and breaks are not for sales managers or agents
+  if (!isManagement(await requirePageUser())) redirect("/denied");
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const period = periodOf({ p: sp.p });
   const day = dayOf(sp.day);

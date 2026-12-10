@@ -1,11 +1,13 @@
 import { TeamTable } from "@/components/crm/TeamTable";
 import { teamToday } from "@/lib/crm/team";
-import { requirePageUser } from "@/lib/session";
+import { redirect } from "next/navigation";
+import { isManagement, requirePageUser } from "@/lib/session";
 
 export const metadata = { title: "נציגים" };
 
 export default async function TeamPage() {
-  await requirePageUser("reports.view");
+  // system administrators only: active time and breaks are not for sales managers or agents
+  if (!isManagement(await requirePageUser())) redirect("/denied");
   const rows = await teamToday();
   return (
     <section>
