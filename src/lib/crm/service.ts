@@ -163,6 +163,11 @@ export async function createOrMergeLead(
     const iq = await tx.inquiry.create({ data: { leadId: existing.id, ...inquiry } });
     rec.created("inquiry", iq.id);
     await addActivity(tx, rec, existing.id, { kind: "in", text: `פנייה חוזרת מאותו טלפון. מקור: ${input.source}`, auto: "לא נוצר לקוח כפול", userId: by?.id ?? null });
+    // agreed to marketing messages this time
+    if (input.consent && !existing.consent) {
+      await rec.before("lead", existing.id, ["consent", "consentAt", "consentFrom"]);
+      await tx.lead.update({ where: { id: existing.id }, data: { consent: true, consentAt: new Date(), consentFrom: `בפנייה חוזרת (מקור: ${input.source})` } });
+    }
     let ownerId = existing.ownerId;
     let ownerName = existing.owner?.name ?? null;
     if (existing.status === "lost") {
@@ -191,6 +196,7 @@ export async function createOrMergeLead(
       projectId: input.projectId ?? null,
       ownerId,
       consent: !!input.consent,
+      ...(input.consent ? { consentAt: new Date(), consentFrom: by ? `סומן כשהלקוח נוסף ידנית (מקור: ${input.source})` : `בפנייה (מקור: ${input.source})` } : {}),
       createdById: by?.id ?? null,
       inquiries: { create: inquiry },
     },

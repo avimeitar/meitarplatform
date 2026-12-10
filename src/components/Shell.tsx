@@ -20,7 +20,7 @@ export const useNewLead = () => useContext(NewLeadCtx);
 
 /** management: the system administrators, who see the management screens and look different in the menu */
 export type ShellUser = { id: string; name: string; firstName: string; roleName: string; permissions: Permission[]; management?: boolean };
-export type NavCounts = Partial<Record<"work" | "leads" | "meetings" | "tasks", number>>;
+export type NavCounts = Partial<Record<"work" | "leads" | "wa" | "meetings" | "tasks", number>>;
 
 // hours: shown to whoever reports hours, and to whoever manages them
 export type SavedViewLink = { id: string; name: string; href: string };
@@ -32,6 +32,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/dashboard", label: "ראשי", icon: "home" },
       { href: "/work", label: "תור שיחות", icon: "phone", key: "work" },
       { href: "/leads", label: "לקוחות", icon: "users", key: "leads" },
+      { href: "/whatsapp", label: "וואטסאפ", icon: "wa", key: "wa", need: ["whatsapp.chat", "whatsapp.send", "whatsapp.templates"] },
       { href: "/meetings", label: "פגישות", icon: "cal", key: "meetings" },
       { href: "/calendar", label: "יומן פגישות", icon: "layout" },
       { href: "/tasks", label: "משימות", icon: "check", key: "tasks" },

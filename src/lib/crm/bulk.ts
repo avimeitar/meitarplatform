@@ -42,7 +42,7 @@ export async function bulkLeadIds(u: CurrentUser, target: BulkTarget): Promise<s
     const sp: Record<string, string> = {};
     for (const k of [...VIEW_KEYS, "q"]) {
       const v = target.filter[k];
-      if (typeof v === "string" && v.trim() && v.length <= 120) sp[k] = v.trim();
+      if (typeof v === "string" && v.trim() && v.length <= 400) sp[k] = v.trim();
     }
     where = leadsQuery(u, sp).where;
   }
@@ -89,8 +89,8 @@ async function applyOne(tx: Tx, rec: Recorder, leadId: string, op: BulkOp, by: B
       return;
     case "consent":
       if (lead.consent === op.consent) return;
-      await rec.before("lead", leadId, ["consent"]);
-      await tx.lead.update({ where: { id: leadId }, data: { consent: op.consent } });
+      await rec.before("lead", leadId, ["consent", "consentAt", "consentFrom"]);
+      await tx.lead.update({ where: { id: leadId }, data: op.consent ? { consent: true, consentAt: new Date(), consentFrom: `סומן ידנית על ידי ${by.name}` } : { consent: false, consentAt: null, consentFrom: null } });
       await note(op.consent ? "אישור דיוור: כן" : "אישור דיוור: לא");
       return;
     case "campaign": {

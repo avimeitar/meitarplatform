@@ -3,6 +3,7 @@ import { SetupNotice } from "@/components/SetupNotice";
 import { appBaseURL, authConfigured } from "@/lib/auth";
 import { shellData } from "@/lib/crm/queries";
 import { isManagement, requirePageUser } from "@/lib/session";
+import "./whatsapp/whatsapp.css";
 
 export const dynamic = "force-dynamic";
 

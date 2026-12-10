@@ -17,6 +17,11 @@ export function leadScope(u: CurrentUser): Prisma.LeadWhereInput {
   return can(u, "leads.view_all") ? {} : { ownerId: u.id };
 }
 
+/** Conversations on the business WhatsApp number that a person sees: those of the clients they see. */
+export function chatScope(u: CurrentUser): Prisma.WaChatWhereInput {
+  return can(u, "leads.view_all") ? {} : { lead: { ownerId: u.id } };
+}
+
 /** Open tasks, plus ones finished in the last few minutes so the list doesn't jump after a tap. */
 export function openTaskWhere(extra: Prisma.TaskWhereInput = {}): Prisma.TaskWhereInput {
   return { AND: [extra, { OR: [{ done: false }, { done: true, voided: false, doneAt: { gte: new Date(Date.now() - RECENT_DONE_MS) } }] }] };

@@ -12,6 +12,8 @@ export async function run<T>(fn: () => Promise<{ message?: string; undoId?: stri
     return { ok: true, ...r };
   } catch (err) {
     if (err instanceof ActionError) return { ok: false, error: err.userMessage, field: err.field };
+    // errors from code that runs outside a request too (e.g. the WhatsApp sender), worded for people
+    if (err instanceof Error && typeof (err as { userMessage?: unknown }).userMessage === "string") return { ok: false, error: (err as unknown as { userMessage: string }).userMessage };
     if (err instanceof ZodError) {
       const first = err.issues[0];
       return { ok: false, error: first?.message || "חלק מהפרטים לא תקינים", field: first?.path?.[0] ? String(first.path[0]) : undefined };

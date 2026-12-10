@@ -1,8 +1,10 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { bulkArchiveAction, bulkLeadsAction } from "@/app/actions/bulk";
 import { logWhatsAppAction } from "@/app/actions/leads";
+import { newBroadcastAction } from "@/app/actions/whatsapp";
 import { Icon } from "@/components/Icon";
 import { useMessages, waLink, type SheetLead } from "@/components/crm/Sheets";
 import { useDrawer } from "@/components/ui/Overlays";
@@ -21,8 +23,10 @@ export type BulkLists = {
   canEdit: boolean;
   canAssign: boolean;
   canArchive: boolean;
-  /** WhatsApp to many clients at once: only the system administrators. Everyone else sends to one client at a time. */
+  /** WhatsApp to many clients at once from the person's own WhatsApp: only the system administrators. Everyone else sends to one client at a time. */
   canMessage: boolean;
+  /** May send broadcasts from the business number. */
+  canBroadcast: boolean;
 };
 
 type Kind = "status" | "owner" | "project" | "source" | "next" | "note" | "campaign" | "consent" | "wa" | "archive";
@@ -62,13 +66,18 @@ export function BulkBar({ rows, sel, clear, total, filter, lists }: { rows: Lead
     ...(lists.canEdit ? (["status"] as Kind[]) : []),
     ...(lists.canAssign ? (["owner"] as Kind[]) : []),
     ...(lists.canEdit ? (["project", "source", "next", "note", "campaign", "consent"] as Kind[]) : []),
-    ...(!everything && lists.canMessage ? (["wa"] as Kind[]) : []),
+    ...((!everything && lists.canMessage) || lists.canBroadcast ? (["wa"] as Kind[]) : []),
     ...(lists.canArchive ? (["archive"] as Kind[]) : []),
   ];
   const open = (k: Kind) =>
     drawer.open({
       title: `${TITLES[k]}: ${count === 1 ? "לקוח אחד" : `${count.toLocaleString("he-IL")} לקוחות`}`,
-      content: k === "wa" ? <BulkWa rows={chosen} /> : <BulkSheet kind={k} count={count} target={target} lists={lists} onDone={done} />,
+      content:
+        k === "wa" ? (
+          <WaWays rows={everything ? [] : chosen} count={count} target={target} canBroadcast={lists.canBroadcast} canPhone={lists.canMessage} onDone={done} />
+        ) : (
+          <BulkSheet kind={k} count={count} target={target} lists={lists} onDone={done} />
+        ),
       sheet: true,
     });
   return (
@@ -335,6 +344,82 @@ function BulkSheet({ kind, count, target, lists, onDone }: { kind: Exclude<Kind,
   );
 }
 
+/** One by one from a personal WhatsApp, at most this many at a time: more than that looks like spam to WhatsApp, and it may block the number. */
+const PHONE_MAX = 30;
+
+const clients = (n: number, one: string, many: string) => (n === 1 ? `לקוח אחד ${one}` : `${n.toLocaleString("he-IL")} לקוחות ${many}`);
+
+/**
+ * WhatsApp to the chosen clients, two ways: a broadcast from the business number, which opens as a draft (there the
+ * template, the time and who is left out are chosen and checked), or one by one from the person's own WhatsApp
+ * (only the system administrators).
+ */
+function WaWays({ rows, count, target, canBroadcast, canPhone, onDone }: { rows: LeadRow[]; count: number; target: Target; canBroadcast: boolean; canPhone: boolean; onDone: () => void }) {
+  const drawer = useDrawer();
+  const router = useRouter();
+  const runner = useRunner();
+  const onScreen = rows.length > 0 && rows.length === count;
+  const phoneOk = canPhone && onScreen && count <= PHONE_MAX;
+  const [way, setWay] = useState<"choose" | "phone">(!canBroadcast && phoneOk ? "phone" : "choose");
+  const [busy, setBusy] = useState(false);
+  if (way === "phone") return <BulkWa rows={rows} />;
+
+  const optedOut = rows.filter((r) => r.optedOut).length;
+  const noConsent = rows.filter((r) => !r.consent && !r.optedOut).length;
+  async function broadcast() {
+    setBusy(true);
+    const audience = "ids" in target ? { mode: "ids", ids: target.ids } : { mode: "filter", filter: target.filter };
+    const r = await runner(newBroadcastAction(audience), { quiet: true });
+    if (!r.ok || !r.data) return setBusy(false);
+    drawer.close();
+    onDone();
+    router.push(`/whatsapp/broadcasts/${r.data.id}`);
+  }
+  return (
+    <div className="sheet-body">
+      <div className="opts">
+        {canBroadcast && (
+          <button type="button" className="opt good" disabled={busy} onClick={broadcast}>
+            <span className="oi">
+              <Icon name="mega" />
+            </span>
+            <span>
+              <b>{busy ? "פותחים טיוטה…" : "דיוור מהמספר העסקי"}</b>
+              <small>הודעה בתבנית ש-Meta אישרה, לכולם בבת אחת. במסך הבא בוחרים תבנית ומועד, ורואים מי יקבל ומי לא.</small>
+            </span>
+          </button>
+        )}
+        {canPhone && (
+          <button type="button" className="opt" disabled={!phoneOk || busy} onClick={() => setWay("phone")}>
+            <span className="oi">
+              <Icon name="wa" />
+            </span>
+            <span>
+              <b>מהוואטסאפ שלי, אחד אחד</b>
+              <small>
+                {phoneOk
+                  ? "ההודעה נפתחת בוואטסאפ שלך לכל לקוח בתורו, ושם לוחצים ״שליחה״."
+                  : !onScreen
+                    ? "מהוואטסאפ שלך שולחים רק ללקוחות שעל המסך."
+                    : `מהוואטסאפ שלך שולחים עד ${PHONE_MAX} לקוחות בכל פעם, כדי שוואטסאפ לא יחסום את המספר.`}
+              </small>
+            </span>
+          </button>
+        )}
+      </div>
+      {canBroadcast && (optedOut > 0 || noConsent > 0) && (
+        <p className="muted">
+          {[optedOut ? clients(optedOut, "ביקש הסרה מדיוורים", "ביקשו הסרה מדיוורים") : "", noConsent ? clients(noConsent, "עוד לא אישר קבלת דיוור", "עוד לא אישרו קבלת דיוור") : ""]
+            .filter(Boolean)
+            .join(", ו-")}
+          . בדיוור מהמספר העסקי, לקוחות שביקשו הסרה לא יקבלו שום דיוור, ולקוחות שלא אישרו דיוור לא יקבלו הודעות שיווק.
+        </p>
+      )}
+      {!canBroadcast && !phoneOk && <p className="muted">כדי לשלוח לכולם בבת אחת צריך דיוור מהמספר העסקי. אפשר לבקש ממנהל המערכת.</p>}
+    </div>
+  );
+}
+
 /** WhatsApp goes out from the person's own WhatsApp, one client at a time: one message, then a button per client. */
 function BulkWa({ rows }: { rows: LeadRow[] }) {
   const runner = useRunner();
@@ -363,7 +448,7 @@ function BulkWa({ rows }: { rows: LeadRow[] }) {
         </div>
       </div>
     );
-  const next = rows.find((r) => !sent.has(r.id));
+  const next = rows.find((r) => !sent.has(r.id) && !r.optedOut);
   return (
     <div className="sheet-body">
       <div className="wa-preview">{textFor(rows[0])}</div>
@@ -376,6 +461,7 @@ function BulkWa({ rows }: { rows: LeadRow[] }) {
             <span>
               <b>{r.name}</b>
               <small className="ltr">{r.phone}</small>
+              {r.optedOut && <small className="out">בקשת הסרה מדיוורים</small>}
             </span>
             <a
               className={"btn sm " + (r.id === next?.id ? "primary" : "")}
