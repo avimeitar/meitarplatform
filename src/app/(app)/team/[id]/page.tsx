@@ -8,6 +8,8 @@ import { addDays, dayLabel, fT, relTime, sod } from "@/lib/crm/dates";
 import { periodOf } from "@/lib/crm/performance";
 import { fmtMin, PERIODS, pctText } from "@/lib/crm/perfFormat";
 import { repDetail } from "@/lib/crm/team";
+import { LEVEL_ORDER, LEVELS } from "@/lib/crm/score";
+import { ScorePill } from "@/components/crm/Score";
 import { hhmm } from "@/lib/hours";
 import { fmtActive, GAP_MIN, type DaySummary } from "@/lib/presence";
 import { formatPhone } from "@/lib/phone";
@@ -204,6 +206,21 @@ export default async function RepPage({ params, searchParams }: { params: Promis
               ))}
             {!d.statuses.some((s) => s.n > 0) && <li className="empty">אין לקוחות משויכים.</li>}
           </ul>
+          {Object.keys(t.levels).length > 0 && (
+            <>
+              <h3 className="wd-h">הלקוחות הפתוחים לפי רמה</h3>
+              <ul className="team-status">
+                {LEVEL_ORDER.filter((l) => t.levels[l]).map((l) => (
+                  <li key={l}>
+                    <Link href={leads({ level: l })} title={LEVELS[l].l}>
+                      <ScorePill level={l} />
+                      <b>{t.levels[l]}</b>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
         <div className="panel">
           <div className="panel-head">

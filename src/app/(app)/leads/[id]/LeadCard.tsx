@@ -11,6 +11,7 @@ import { MeetingStateSelect } from "@/components/crm/MeetingState";
 import { firstName, initials, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, useMessages, waLink, type SheetLead } from "@/components/crm/Sheets";
 import { TaskList, type TaskItem } from "@/components/crm/TaskList";
+import { ScorePanel, type ScoreView } from "@/components/crm/Score";
 import { useToast } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
 import { MAIN, ST, type LeadStatus } from "@/lib/crm/constants";
@@ -47,6 +48,7 @@ export type LeadCardData = {
   activities: Activity[];
   meetings: MeetingItem[];
   tasks: TaskItem[];
+  score: ScoreView | null;
 };
 
 type Tab = "note" | "task" | "meet" | "wa";
@@ -211,6 +213,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
 
       <div className="lead-grid">
         <div className="details-col">
+          <ScorePanel s={lead.score} />
           <div className="panel">
             <div className="panel-head" style={{ marginBottom: 4 }}>
               <h2 className="h-sm">פגישות</h2>

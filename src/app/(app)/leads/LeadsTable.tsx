@@ -8,8 +8,9 @@ import { useNewLead } from "@/components/Shell";
 import { Due, Owner, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, type SheetLead } from "@/components/crm/Sheets";
 import { BulkBar, type BulkLists } from "./BulkBar";
+import { ScorePill } from "@/components/crm/Score";
 
-export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean };
+export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean; level: string | null; points: number | null };
 
 /** For each column that sorts: where a click on its name leads, and the order it shows now (if any). */
 export type ColumnSorts = Record<string, { href: string; on: "asc" | "desc" | null; next: string }>;
@@ -30,7 +31,7 @@ function SortTh({ col, sorts, children }: { col: string; sorts: ColumnSorts; chi
   );
 }
 
-export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, canCreate }: { rows: LeadRow[]; canBulk: boolean; bulk: BulkLists; total: number; filter: Record<string, string>; query: string; sorts: ColumnSorts; canCreate: boolean }) {
+export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, canCreate, showLevel }: { showLevel: boolean; rows: LeadRow[]; canBulk: boolean; bulk: BulkLists; total: number; filter: Record<string, string>; query: string; sorts: ColumnSorts; canCreate: boolean }) {
   const router = useRouter();
   const sheets = useLeadSheets();
   const newLead = useNewLead();
@@ -76,6 +77,11 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
               <SortTh col="status" sorts={sorts}>
                 סטטוס
               </SortTh>
+              {showLevel && (
+                <SortTh col="level" sorts={sorts}>
+                  רמה
+                </SortTh>
+              )}
               <SortTh col="owner" sorts={sorts}>
                 מנהל לקוח
               </SortTh>
@@ -121,6 +127,11 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
                   <StatusPill status={r.status} />
                   {r.status === "lost" && r.lostReason ? <span className="st-note">{r.lostReason}</span> : null}
                 </td>
+                {showLevel && (
+                  <td className="c-level">
+                    <ScorePill level={r.level} points={r.points ?? undefined} />
+                  </td>
+                )}
                 <td className="c-owner">
                   <Owner name={r.ownerName} />
                 </td>
@@ -137,7 +148,7 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
             ))}
             {!rows.length && (
               <tr>
-                <td colSpan={10} className="empty" style={{ textAlign: "center" }}>
+                <td colSpan={showLevel ? 11 : 10} className="empty" style={{ textAlign: "center" }}>
                   {query ? (
                     <>
                       לא מצאנו לקוח עם ״{query}״.

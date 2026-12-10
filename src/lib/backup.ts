@@ -27,6 +27,7 @@ export const BACKUP_TABLES = [
   "shiftEdit",
   "signDevice",
   "activeSpan",
+  "leadScore",
   "pushSubscription",
   "metaPage",
   "metaForm",

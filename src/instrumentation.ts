@@ -14,5 +14,8 @@ export async function register() {
     // broadcasts on the business WhatsApp number go out in the background (only once the number is connected)
     const { startWhatsAppSender } = await import("./lib/whatsapp/broadcast");
     startWhatsAppSender();
+    // every client's level, kept up to date
+    const { startScoring } = await import("./lib/crm/scoreStore");
+    startScoring();
   }
 }
