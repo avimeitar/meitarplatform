@@ -4,7 +4,9 @@ import { Agenda } from "@/components/crm/Agenda";
 import { AssignButtons, AutoAssignAll } from "@/components/crm/AssignButtons";
 import { LeadLink, nOf, Owner, StatusPill } from "@/components/crm/bits";
 import { TaskList } from "@/components/crm/TaskList";
-import { TeamTable } from "@/components/crm/TeamTable";
+import { TEAM_COLUMNS, TeamTable } from "@/components/crm/TeamTable";
+import { ColumnPicker } from "@/components/ui/ColumnPicker";
+import { hiddenColumns } from "@/lib/columns";
 import { teamToday } from "@/lib/crm/team";
 import { dayLabel, MON, relTime, WD } from "@/lib/crm/dates";
 import { agentHome, managerDashboard } from "@/lib/crm/views";
@@ -163,6 +165,7 @@ async function ManagerHome({ days }: { days: number }) {
           <Link className="link" href="/team">
             לחיצה על נציג פותחת את כל הנתונים שלו
           </Link>
+          <ColumnPicker table="team" columns={TEAM_COLUMNS} hidden={await hiddenColumns("team")} />
         </div>
         <TeamTable rows={team} />
       </div>

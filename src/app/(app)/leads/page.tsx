@@ -43,6 +43,9 @@ import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
 import { can, isManagement, requirePageUser } from "@/lib/session";
 import { LeadsTable, type ColumnSorts, type LeadRow } from "./LeadsTable";
+import { LEAD_COLUMNS, LEAD_COLUMNS_OFF } from "./columns";
+import { ColumnPicker } from "@/components/ui/ColumnPicker";
+import { hiddenColumns } from "@/lib/columns";
 import { AutoSubmitForm } from "@/components/ui/AutoSubmitForm";
 import { MultiPick } from "@/components/ui/MultiPick";
 import { LEVEL_ORDER, LEVELS } from "@/lib/crm/score";
@@ -176,6 +179,8 @@ export default async function LeadsPage({
     projectName: l.project?.name ?? "",
     status: l.status,
     lostReason: l.lostReason,
+    email: l.email,
+    lastActivity: createdText(l.lastActivityAt),
     ownerName: l.owner?.name ?? null,
     nextAt:
       l.nextAt && l.status !== "won" && l.status !== "lost"
@@ -211,6 +216,8 @@ export default async function LeadsPage({
       return [col, { href: keep({ sort: key, q: q || undefined }), on, next: SORTS[key] }];
     }),
   );
+  // which columns this person shows on the list
+  const hiddenCols = await hiddenColumns("leads", LEAD_COLUMNS_OFF);
   const range = createdRange(sp);
   const dated = !!(range.from || range.to);
   // how many filters are on: the dates count once, and the client manager only for managers
@@ -570,6 +577,7 @@ export default async function LeadsPage({
                 חיפוש: {q} <Icon name="x" />
               </Link>
             )}
+            <ColumnPicker table="leads" columns={LEAD_COLUMNS.filter((c) => admin || c.key !== "level")} hidden={hiddenCols} defaults={LEAD_COLUMNS_OFF} />
           </div>
           {q && (
             <p className="search-note">

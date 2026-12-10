@@ -161,7 +161,29 @@ function dealsWindow(now: Date) {
   return { months, since: months[0], until: new Date(now.getFullYear(), now.getMonth() + 1, 1) };
 }
 
-export async function dealsReport(f: DealsFilter, page: { skip: number; take: number }, now = new Date()): Promise<DealsReport> {
+/** The deals list's columns that sort, and how. */
+export const DEAL_SORTS = ["date", "name", "project", "owner", "source"] as const;
+export type DealSort = { col: (typeof DEAL_SORTS)[number]; dir: "asc" | "desc" };
+
+function dealOrder(s: DealSort | undefined): Prisma.LeadOrderByWithRelationInput[] {
+  const then: Prisma.LeadOrderByWithRelationInput[] = [{ closedAt: "desc" }, { id: "asc" }];
+  if (!s) return then;
+  const dir = s.dir;
+  switch (s.col) {
+    case "date":
+      return [{ closedAt: dir }, { id: "asc" }];
+    case "name":
+      return [{ name: dir }, ...then];
+    case "project":
+      return [{ project: { name: dir } }, ...then];
+    case "owner":
+      return [{ owner: { name: dir } }, ...then];
+    case "source":
+      return [{ source: dir }, ...then];
+  }
+}
+
+export async function dealsReport(f: DealsFilter, page: { skip: number; take: number; sort?: DealSort }, now = new Date()): Promise<DealsReport> {
   const { months, since, until } = dealsWindow(now);
   const scope: Prisma.LeadWhereInput = { ...(f.projectId ? { projectId: f.projectId } : {}), ...(f.ownerId ? { ownerId: f.ownerId } : {}) };
   const where: Prisma.LeadWhereInput = { ...scope, ...DEAL, closedAt: { gte: since, lt: until } };
@@ -172,7 +194,7 @@ export async function dealsReport(f: DealsFilter, page: { skip: number; take: nu
     prisma.lead.groupBy({ by: ["source"], where, _count: { _all: true } }),
     prisma.lead.findMany({
       where,
-      orderBy: [{ closedAt: "desc" }, { id: "asc" }],
+      orderBy: dealOrder(page.sort),
       skip: page.skip,
       take: page.take,
       select: { id: true, name: true, closedAt: true, source: true, project: { select: { name: true } }, owner: { select: { id: true, name: true } } },

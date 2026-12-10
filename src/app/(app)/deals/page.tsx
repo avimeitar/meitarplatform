@@ -3,7 +3,10 @@ import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { IBar, MonthChart, Owner } from "@/components/reports/ReportParts";
 import { fD, MON } from "@/lib/crm/dates";
-import { dealsPeople, dealsReport, pct } from "@/lib/crm/reports";
+import { DEAL_SORTS, dealsPeople, dealsReport, pct, type DealSort } from "@/lib/crm/reports";
+import { ColumnPicker } from "@/components/ui/ColumnPicker";
+import { SortTh, type ColumnSorts } from "@/components/ui/SortTh";
+import { hiddenColumns } from "@/lib/columns";
 import { prisma } from "@/lib/db";
 import { requirePageUser } from "@/lib/session";
 import { DealsFilters } from "./DealsFilters";
@@ -11,6 +14,13 @@ import "../reports.css";
 
 export const metadata = { title: "עסקאות סגורות" };
 const PAGE = 50;
+const DEAL_COLUMNS = [
+  { key: "date", label: "תאריך", first: "desc" as const },
+  { key: "name", label: "לקוח", fixed: true },
+  { key: "project", label: "פרויקט" },
+  { key: "owner", label: "מנהל לקוח" },
+  { key: "source", label: "מקור הגעה" },
+];
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 const dateText = (d: Date) => `${fD(d)}.${String(d.getFullYear()).slice(2)}`;
@@ -27,12 +37,19 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
   const projectId = projects.find((p) => p.id === one(sp.project))?.id ?? null;
   const ownerId = people.find((p) => p.id === one(sp.agent))?.id ?? null;
   const pageNo = Math.max(0, Math.floor(Number(one(sp.p))) || 0);
-  const r = await dealsReport({ projectId, ownerId }, { skip: pageNo * PAGE, take: PAGE }, now);
+  const sortCol = DEAL_SORTS.find((c) => c === one(sp.sort));
+  const sort: DealSort | undefined = sortCol ? { col: sortCol, dir: one(sp.dir) === "asc" ? "asc" : one(sp.dir) === "desc" ? "desc" : sortCol === "date" ? "desc" : "asc" } : undefined;
+  const r = await dealsReport({ projectId, ownerId }, { skip: pageNo * PAGE, take: PAGE, sort }, now);
+  const hidden = await hiddenColumns("deals");
 
-  const href = (p: number) => {
+  const href = (p: number, s: DealSort | undefined = sort) => {
     const q = new URLSearchParams();
     if (ownerId) q.set("agent", ownerId);
     if (projectId) q.set("project", projectId);
+    if (s) {
+      q.set("sort", s.col);
+      q.set("dir", s.dir);
+    }
     if (p) q.set("p", String(p));
     const qs = q.toString();
     return (qs ? `/deals?${qs}` : "/deals") + "#list";
@@ -40,6 +57,15 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
   const lastPage = Math.max(0, Math.ceil(r.total / PAGE) - 1);
   if (pageNo > lastPage) redirect(href(lastPage));
 
+  // the column names sort the list: the first click one way, the next click the other way (from the newest by default)
+  const cur: DealSort = sort ?? { col: "date", dir: "desc" };
+  const sorts: ColumnSorts = Object.fromEntries(
+    DEAL_COLUMNS.map((c) => {
+      const on = cur.col === c.key ? cur.dir : null;
+      const next = on ? (on === "asc" ? "desc" : "asc") : (c.first ?? "asc");
+      return [c.key, { href: href(0, { col: c.key as DealSort["col"], dir: next }), on, next: `מיון לפי ${c.label}, ${next === "asc" ? "מהקטן לגדול" : "מהגדול לקטן"}` }];
+    }),
+  );
   const filtered = !!(projectId || ownerId);
   const person = new Map(people.map((p) => [p.id, p]));
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
@@ -123,34 +149,37 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
           </div>
         </div>
 
+        <div className="cols-bar">
+          <ColumnPicker table="deals" columns={DEAL_COLUMNS} hidden={hidden} />
+        </div>
         <div className="panel flush rp-list rp-deals" id="list">
-          <table className="data">
+          <table className="data" data-cols="deals">
             <thead>
               <tr>
-                <th>תאריך</th>
-                <th>לקוח</th>
-                <th>פרויקט</th>
-                <th>מנהל לקוח</th>
-                <th>מקור הגעה</th>
+                {DEAL_COLUMNS.map((c) => (
+                  <SortTh key={c.key} col={c.key} sorts={sorts}>
+                    {c.label}
+                  </SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {r.list.map((d) => (
                 <tr key={d.id}>
-                  <td className="c-date">
+                  <td className="c-date" data-col="date">
                     <span className="num">{dateText(d.closedAt)}</span>
                   </td>
-                  <td className="c-lead">
+                  <td className="c-lead" data-col="name">
                     <Link className="lk" href={`/leads/${d.id}`}>
                       <b>{d.name}</b>
                       <small className="rp-m">{[d.project ?? "בלי פרויקט", d.owner ?? "לא שויך", d.source].join(" · ")}</small>
                     </Link>
                   </td>
-                  <td className="c-proj">{d.project ?? <span className="muted">בלי פרויקט</span>}</td>
-                  <td className="c-owner">
+                  <td className="c-proj" data-col="project">{d.project ?? <span className="muted">בלי פרויקט</span>}</td>
+                  <td className="c-owner" data-col="owner">
                     <Owner id={d.ownerId} name={d.owner} />
                   </td>
-                  <td className="c-src">{d.source}</td>
+                  <td className="c-src" data-col="source">{d.source}</td>
                 </tr>
               ))}
               {!r.list.length && (
