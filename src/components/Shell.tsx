@@ -11,6 +11,7 @@ import { ShiftButton, type ShiftInfo } from "@/components/hours/ShiftButton";
 import { ShellDataProvider } from "@/components/ShellData";
 import type { ClientLists } from "@/lib/lists";
 import { TaskReminders } from "@/components/crm/TaskReminders";
+import { PresenceTracker } from "@/components/crm/PresenceTracker";
 import type { Permission } from "@/lib/permissions";
 
 // Opens the "new lead" form from anywhere (for example from an empty search, with the number filled in).
@@ -23,7 +24,7 @@ export type NavCounts = Partial<Record<"work" | "leads" | "meetings" | "tasks", 
 
 // hours: shown to whoever reports hours, and to whoever manages them
 export type SavedViewLink = { id: string; name: string; href: string };
-type NavItem = { href: string; label: string; icon: IconName; key?: keyof NavCounts; need?: Permission[]; hours?: true };
+type NavItem = { href: string; label: string; icon: IconName; key?: keyof NavCounts; need?: Permission[]; hours?: true; admin?: true };
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "עבודה יומית",
@@ -40,6 +41,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "ניהול",
     items: [
+      { href: "/team", label: "נציגים", icon: "users", admin: true },
       { href: "/performance", label: "ביצועים", icon: "chart", need: ["reports.view"] },
       { href: "/projects", label: "פרויקטים", icon: "grid", need: ["reports.view"] },
       { href: "/deals", label: "עסקאות סגורות", icon: "key", need: ["reports.view"] },
@@ -115,7 +117,7 @@ function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, v
         </div>
         <nav className="nav" aria-label="ניווט ראשי">
           {NAV.map((g) => {
-            const items = g.items.filter((it) => (it.hours ? shift.tracked || has("hours.manage") : !it.need || it.need.some(has)));
+            const items = g.items.filter((it) => (it.admin ? !!user.management : it.hours ? shift.tracked || has("hours.manage") : !it.need || it.need.some(has)));
             if (!items.length) return null;
             return (
               <div key={g.group}>
@@ -201,6 +203,7 @@ function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, v
         {children}
       </main>
       <TaskReminders />
+      <PresenceTracker />
 
       <nav className="tabbar" aria-label="ניווט מהיר">
         {[
