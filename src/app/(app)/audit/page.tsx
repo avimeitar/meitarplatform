@@ -3,9 +3,18 @@ import { AUDIT_LABELS } from "@/lib/audit";
 import { fD, fT } from "@/lib/crm/dates";
 import { prisma } from "@/lib/db";
 import { requirePageUser } from "@/lib/session";
+import { ColumnPicker } from "@/components/ui/ColumnPicker";
+import { hiddenColumns } from "@/lib/columns";
 
 export const metadata = { title: "יומן פעולות" };
 const PAGE = 100;
+const AUDIT_COLUMNS = [
+  { key: "when", label: "מתי" },
+  { key: "who", label: "מי" },
+  { key: "what", label: "מה קרה", fixed: true },
+  { key: "target", label: "על מי או על מה" },
+  { key: "details", label: "פרטים" },
+];
 
 // one tab for each kind of action, so every entry can be found by its kind
 const GROUPS: Record<string, string> = {
@@ -74,29 +83,32 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
           ))}
         </div>
       </div>
+      <div className="cols-bar">
+        <ColumnPicker table="audit" columns={AUDIT_COLUMNS} hidden={await hiddenColumns("audit")} />
+      </div>
       <div className="panel flush">
-        <table className="data audit">
+        <table className="data audit" data-cols="audit">
           <thead>
             <tr>
-              <th>מתי</th>
-              <th>מי</th>
-              <th>מה קרה</th>
-              <th>על מי או על מה</th>
-              <th>פרטים</th>
+              {AUDIT_COLUMNS.map((c) => (
+                <th key={c.key} data-col={c.key}>
+                  {c.label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className={r.action.includes("failed") || r.action.includes("limit") || r.action.includes("blocked") ? "warn-row" : ""}>
-                <td className="num">
+                <td data-col="when" className="num">
                   {fD(r.createdAt)}.{String(r.createdAt.getFullYear()).slice(2)} {fT(r.createdAt)}
                 </td>
-                <td>{r.actorName ?? <span className="muted">לא מזוהה</span>}</td>
-                <td>{AUDIT_LABELS[r.action] ?? r.action}</td>
-                <td>
+                <td data-col="who">{r.actorName ?? <span className="muted">לא מזוהה</span>}</td>
+                <td data-col="what">{AUDIT_LABELS[r.action] ?? r.action}</td>
+                <td data-col="target">
                   <bdi>{r.targetName ?? ""}</bdi>
                 </td>
-                <td className="muted">
+                <td data-col="details" className="muted">
                   {describe(r.meta)}
                   {r.ip ? <small className="ltr">{r.ip}</small> : null}
                 </td>

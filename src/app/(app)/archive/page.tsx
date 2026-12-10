@@ -5,9 +5,13 @@ import { ARCHIVE_KINDS, likelyKept } from "@/lib/archive";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
 import { requirePageUser } from "@/lib/session";
+import { hiddenColumns } from "@/lib/columns";
+import { ColumnPicker } from "@/components/ui/ColumnPicker";
+import { SortTh, type ColumnSorts } from "@/components/ui/SortTh";
+import { ARCHIVE_COLUMNS, archiveSort } from "./columns";
 import { ArchiveRun } from "./ArchiveRun";
 import { day, dayTime, statusText } from "./labels";
-import { archiveQuery, type ArchiveParams } from "./query";
+import { archivePageIds, archiveQuery, type ArchiveParams } from "./query";
 
 export const metadata = { title: "ארכיון" };
 
@@ -20,21 +24,65 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const { kind, q, project, where } = archiveQuery(sp);
   const page = Math.max(0, Math.floor(Number(sp.p)) || 0);
-  const [rows, total, byKind, projectNames, batches, projects] = await Promise.all([
-    prisma.archiveRecord.findMany({ where, orderBy: { at: "desc" }, skip: page * PAGE, take: PAGE, select: { id: true, name: true, phone: true, project: true, status: true, owner: true, at: true, data: true } }),
+  const ids = await archivePageIds(sp, page * PAGE, PAGE);
+  const [found, total, byKind, projectNames, batches, projects] = await Promise.all([
+    prisma.archiveRecord.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, phone: true, project: true, status: true, owner: true, at: true, data: true } }),
     prisma.archiveRecord.count({ where }),
     prisma.archiveRecord.groupBy({ by: ["kind"], _count: { _all: true } }),
     prisma.archiveRecord.groupBy({ by: ["project"], where: { project: { not: null } }, orderBy: { project: "asc" } }),
     prisma.archiveBatch.findMany({ orderBy: { createdAt: "desc" }, take: 10 }),
     prisma.project.findMany({ orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, active: true } }),
   ]);
+  const order = new Map(ids.map((id, i) => [id, i]));
+  const rows = found.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  const columns = ARCHIVE_COLUMNS[kind];
+  const table = `archive-${kind}`;
+  const defaults = columns.filter((c) => c.off).map((c) => c.key);
+  const hidden = await hiddenColumns(table, defaults);
+  const sort = archiveSort(kind, sp.sort, sp.dir);
   const kindCount = (k: string) => byKind.find((x) => x.kind === k)?._count._all ?? 0;
   const href = (extra: Record<string, string | undefined>) => {
-    const p = new URLSearchParams(Object.entries({ kind, q: q || undefined, project: project || undefined, ...extra }).filter(([, v]) => v) as [string, string][]);
+    const p = new URLSearchParams(Object.entries({ kind, q: q || undefined, project: project || undefined, sort: sort.chosen ? sort.col.key : undefined, dir: sort.chosen ? sort.dir : undefined, ...extra }).filter(([, v]) => v) as [string, string][]);
     return `/archive?${p}`;
   };
   const exportHref = `/api/export/archive?${new URLSearchParams(Object.entries({ kind, q, project }).filter(([, v]) => v) as [string, string][])}`;
   const pages = Math.ceil(total / PAGE);
+  // the column names sort the list: the first click one way, the next click the other way
+  const sorts: ColumnSorts = Object.fromEntries(
+    columns.map((c) => {
+      const on = sort.col.key === c.key ? sort.dir : null;
+      const next = on ? (on === "asc" ? "desc" : "asc") : (c.first ?? "asc");
+      return [c.key, { href: href({ sort: c.key, dir: next, p: undefined }), on, next: next === "asc" ? `מיון לפי ${c.label}, מהקטן לגדול` : `מיון לפי ${c.label}, מהגדול לקטן` }];
+    }),
+  );
+  type Data = Record<string, unknown> & { confirmed?: boolean; meetings?: unknown[] };
+  const txt = (v: unknown) => (typeof v === "string" ? v : "");
+  const cell = (key: string, r: (typeof rows)[number]) => {
+    const d = (r.data ?? {}) as Data;
+    switch (key) {
+      case "phone":
+        return <span className="ltr">{r.phone ? formatPhone(r.phone) : ""}</span>;
+      case "project":
+        return r.project ?? "";
+      case "status":
+        return statusText(kind, r.status, !!d.confirmed);
+      case "owner":
+        return r.owner ?? "";
+      case "at":
+        return kind === "meeting" ? dayTime(r.at) : day(r.at);
+      case "email":
+        return <span className="ltr">{txt(d.email)}</span>;
+      case "meetings":
+        return Array.isArray(d.meetings) ? d.meetings.length : 0;
+      case "lastActivity":
+        return dayTime(txt(d.lastActivityAt) || null);
+      case "closedAt":
+      case "doneAt":
+        return day(txt(d[key]) || null);
+      default:
+        return txt(d[key]);
+    }
+  };
 
   return (
     <section className="archive">
@@ -87,8 +135,11 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
           </Link>
         ))}
       </div>
+      <div className="ar-toolrow">
       <AutoSubmitForm className="toolbar ar-tools" action="/archive" role="search">
         <input type="hidden" name="kind" value={kind} />
+        {sort.chosen && <input type="hidden" name="sort" value={sort.col.key} />}
+        {sort.chosen && <input type="hidden" name="dir" value={sort.dir} />}
         <label className="search ar-search">
           <Icon name="search" />
           <span className="sr">חיפוש בארכיון</span>
@@ -116,39 +167,37 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
           </Link>
         )}
       </AutoSubmitForm>
+      <ColumnPicker table={table} columns={columns} hidden={hidden} defaults={defaults} />
+      </div>
 
       {rows.length ? (
         <div className="panel flush">
-          <table className="data ar-table">
+          <table className="data ar-table" data-cols={table}>
             <thead>
               <tr>
-                <th>{kind === "task" ? "משימה" : kind === "project" ? "פרויקט" : "שם"}</th>
-                {kind === "lead" && <th>טלפון</th>}
-                {kind !== "project" && <th>פרויקט</th>}
-                <th>סטטוס</th>
-                {kind !== "project" && <th>{kind === "lead" ? "מנהל לקוח" : kind === "task" ? "של מי" : "נפגשים עם"}</th>}
-                <th>{kind === "meeting" ? "מועד" : kind === "task" ? "עד מתי" : "נוצר"}</th>
+                {columns.map((c) => (
+                  <SortTh key={c.key} col={c.key} sorts={sorts}>
+                    {c.label}
+                  </SortTh>
+                ))}
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td>
-                    <Link className="lk" href={`/archive/${r.id}`}>
-                      {r.name}
-                    </Link>
-                  </td>
-                  {kind === "lead" && (
-                    <td data-label="טלפון">
-                      <span className="ltr">{r.phone ? formatPhone(r.phone) : ""}</span>
-                    </td>
+                  {columns.map((c) =>
+                    c.key === "name" ? (
+                      <td key={c.key} data-col="name">
+                        <Link className="lk" href={`/archive/${r.id}`}>
+                          {r.name}
+                        </Link>
+                      </td>
+                    ) : (
+                      <td key={c.key} data-col={c.key} data-label={c.label} className={c.key === "at" || c.key === "meetings" ? "num" : undefined}>
+                        {cell(c.key, r)}
+                      </td>
+                    ),
                   )}
-                  {kind !== "project" && <td data-label="פרויקט">{r.project ?? ""}</td>}
-                  <td data-label="סטטוס">{statusText(kind, r.status, !!(r.data as { confirmed?: boolean } | null)?.confirmed)}</td>
-                  {kind !== "project" && <td data-label="אחראי">{r.owner ?? ""}</td>}
-                  <td data-label="תאריך" className="num">
-                    {kind === "meeting" ? dayTime(r.at) : day(r.at)}
-                  </td>
                 </tr>
               ))}
             </tbody>

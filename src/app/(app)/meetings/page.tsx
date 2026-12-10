@@ -9,6 +9,7 @@ import { getLists } from "@/lib/lists";
 import { can, requirePageUser, type CurrentUser } from "@/lib/session";
 import { CalendarFilters } from "./CalendarFilters";
 import { canEditMeeting, filterWhere, include, meetingsContext, type MeetingsContext, type Params } from "./common";
+import { hiddenColumns } from "@/lib/columns";
 import { MeetingsList, NewMeetingButton, type MeetingRowData } from "./MeetingsList";
 
 export const metadata = { title: "פגישות" };
@@ -183,7 +184,7 @@ async function ListView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; ctx: 
         )}
       </div>
       {q && <p className="search-note">{total ? `חיפשנו בכל הפגישות: ${total === 1 ? "נמצאה פגישה אחת" : `נמצאו ${total} פגישות`}` : ""}</p>}
-      <MeetingsList rows={data} />
+      <MeetingsList rows={data} hidden={await hiddenColumns("meetings")} />
       {total > rows.length && (
         <div className="more-row">
           <Link className="btn sm" href={href({ limit: String(limit + STEP), ...(q ? { q } : {}) })} scroll={false}>

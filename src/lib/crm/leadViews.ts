@@ -66,6 +66,8 @@ export const SORTS: Record<string, string> = {
   status_desc: "לפי סטטוס, הפוך",
   owner: "לפי מנהל לקוח, א׳–ת׳",
   owner_desc: "לפי מנהל לקוח, ת׳–א׳",
+  activity_desc: "לפי פעילות אחרונה, האחרונה קודם",
+  activity: "לפי פעילות אחרונה, הישנה קודם",
 };
 
 /** The list's columns that sort, and the order of the first click: names from א, dates from the newest. */
@@ -79,6 +81,8 @@ export const COLUMN_SORTS: Record<string, { first: string; second: string }> = {
   owner: { first: "owner", second: "owner_desc" },
   next: { first: "next", second: "next_desc" },
   level: { first: "level", second: "level_desc" },
+  email: { first: "email", second: "email_desc" },
+  activity: { first: "activity_desc", second: "activity" },
 };
 
 /** The sort in use: the one chosen, or the view's own. */
@@ -113,6 +117,8 @@ export function leadOrder(sort: string | undefined, view: LeadView, searching: b
       return [{ status: dir }, ...then];
     case "owner":
       return [{ owner: { name: dir } }, ...then];
+    case "activity":
+      return [{ lastActivityAt: dir }, ...then];
     // the hottest first, then the closed and the ones with no level yet
     case "level":
       return [{ score: { points: desc ? "asc" : "desc" } }, ...then];

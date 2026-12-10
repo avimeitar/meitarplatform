@@ -1313,6 +1313,20 @@ a.cev,a.mev{text-decoration:none}
 .sc-next{margin:10px 0 0;padding:8px 10px;border-radius:9px;background:#F3F6FB}
 .sc-how{margin:8px 0 0;font-size:var(--fs-1)}
 .leads td.c-level{white-space:nowrap}
+/* "עמודות": which columns a list shows */
+.colpick{position:relative;display:inline-block}
+.colpick > summary{list-style:none;cursor:pointer}
+.colpick > summary::-webkit-details-marker{display:none}
+.colpick-pop{position:absolute;top:calc(100% + 6px);inset-inline-end:0;z-index:40;min-width:260px;max-height:60vh;overflow:auto;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px rgba(0,20,60,.18)}
+.colpick-pop p{margin:2px 6px 6px;font-size:var(--fs-1);color:var(--ink-3)}
+.colpick-row{display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px;font-size:var(--fs-2);cursor:pointer}
+.colpick-row:hover{background:#F4F6FA}
+.colpick-row.fixed{color:var(--ink-3);cursor:default}
+.colpick-foot{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line-soft)}
+.ar-toolrow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px}
+.ar-toolrow > .toolbar{flex:1 1 auto;min-width:0}
+.ar-toolrow > .colpick{margin-top:3px}
+.cols-bar{display:flex;justify-content:flex-end;margin:0 0 8px}
 
 /* automations */
 .auto-warn{background:#FFF7E6;border:1px solid #F3D9A4;color:#7A5200;border-radius:10px;padding:10px 14px;margin-bottom:14px}
