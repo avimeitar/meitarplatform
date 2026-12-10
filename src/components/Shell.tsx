@@ -11,6 +11,7 @@ import { ShiftButton, type ShiftInfo } from "@/components/hours/ShiftButton";
 import { ShellDataProvider } from "@/components/ShellData";
 import type { ClientLists } from "@/lib/lists";
 import { TaskReminders } from "@/components/crm/TaskReminders";
+import { PresenceTracker } from "@/components/crm/PresenceTracker";
 import type { Permission } from "@/lib/permissions";
 
 // Opens the "new lead" form from anywhere (for example from an empty search, with the number filled in).
@@ -202,6 +203,7 @@ function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, v
         {children}
       </main>
       <TaskReminders />
+      <PresenceTracker />
 
       <nav className="tabbar" aria-label="ניווט מהיר">
         {[

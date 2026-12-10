@@ -1274,3 +1274,14 @@ a.cev,a.mev{text-decoration:none}
 .team-recent svg{width:16px;height:16px;margin-top:3px;color:var(--ink-3)}
 .team-recent time{font-size:var(--fs-1);color:var(--ink-3);white-space:nowrap}
 .team-recent .lk small{white-space:normal;overflow-wrap:anywhere}
+.workday{margin-bottom:16px}
+.wd-line{position:relative;height:22px;border-radius:6px;background:#EEF1F6;overflow:hidden}
+.wd-on{position:absolute;top:0;bottom:0;background:var(--navy);border-radius:3px}
+.wd-ticks{position:relative;height:18px;margin-top:4px;font-size:var(--fs-1);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.wd-ticks span{position:absolute;transform:translateX(50%)}
+.wd-h{margin:16px 0 8px;font-size:var(--fs-2);font-weight:600}
+.wd-breaks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.wd-breaks li{display:inline-flex;gap:8px;align-items:baseline;padding:5px 10px;border:1px solid var(--line);border-radius:9px;font-variant-numeric:tabular-nums}
+.wd-breaks li span{color:var(--ink-3);font-size:var(--fs-1)}
+.wd-breaks li.long{border-color:var(--amber);background:#FFF8EC}
+.wd-note{margin-top:12px;font-size:var(--fs-1)}

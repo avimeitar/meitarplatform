@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Owner } from "@/components/reports/ReportParts";
 import { fT, relTime } from "@/lib/crm/dates";
 import type { TeamRow } from "@/lib/crm/team";
+import { fmtActive } from "@/lib/presence";
 
 /** A number that opens the list behind it; nothing to open when it is zero. */
 function N({ n, href, warn }: { n: number; href: string; warn?: boolean }) {
@@ -31,7 +32,8 @@ export function TeamTable({ rows }: { rows: TeamRow[] }) {
             <th>פגישות שקבע היום</th>
             <th>פגישות היום</th>
             <th>משימות באיחור</th>
-            <th>פעולה אחרונה</th>
+            <th>זמן פעיל היום</th>
+            <th>נגיעה אחרונה</th>
           </tr>
         </thead>
         <tbody>
@@ -61,7 +63,8 @@ export function TeamTable({ rows }: { rows: TeamRow[] }) {
               <td>
                 <N n={r.lateTasks} href={`/tasks?f=late&user=${r.id}`} warn />
               </td>
-              <td className="muted">{r.lastActionAt ? relTime(new Date(r.lastActionAt)) : "—"}</td>
+              <td>{r.activeMin ? <b>{fmtActive(r.activeMin)}</b> : <span className="muted">—</span>}</td>
+              <td className="muted">{r.lastTouchAt ? relTime(new Date(r.lastTouchAt)) : "—"}</td>
             </tr>
           ))}
         </tbody>
