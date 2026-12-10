@@ -10,7 +10,7 @@ import { useLeadSheets, type SheetLead } from "@/components/crm/Sheets";
 import { BulkBar, type BulkLists } from "./BulkBar";
 import { ScorePill } from "@/components/crm/Score";
 
-export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; level: string | null; points: number | null };
+export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; lostReason: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean; level: string | null; points: number | null };
 
 /** For each column that sorts: where a click on its name leads, and the order it shows now (if any). */
 export type ColumnSorts = Record<string, { href: string; on: "asc" | "desc" | null; next: string }>;

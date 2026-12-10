@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { addNoteAction, addTaskAction, assignLeadAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
+import { setConsentAction, setOptOutAction } from "@/app/actions/whatsapp";
 import { Icon, type IconName } from "@/components/Icon";
 import { useLists } from "@/components/ShellData";
 import { MeetingStateSelect } from "@/components/crm/MeetingState";
@@ -38,6 +39,12 @@ export type LeadCardData = {
   createdAt: string;
   inquiries: number;
   consent: boolean;
+  /** where and when the consent was given */
+  consentNote: string;
+  /** asked to be removed from broadcasts: how and when; null when not */
+  optOut: string | null;
+  /** messages from the client in the business number's conversation not read yet; null: this person has no conversations screen */
+  waUnread: number | null;
   activities: Activity[];
   meetings: MeetingItem[];
   tasks: TaskItem[];
@@ -114,24 +121,39 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
             {lead.inquiries > 1 && <span>{lead.inquiries} פניות</span>}
           </p>
         </div>
-        {perms.edit && (
+        {(perms.edit || lead.waUnread !== null) && (
           <div className="lead-actions">
-            <a className="btn" href={`tel:${lead.phoneRaw}`} onClick={() => sheets.afterCall(sl)}>
-              <Icon name="phone" />
-              התקשרות
-            </a>
-            <button type="button" className="btn wa" onClick={() => sheets.wa(sl)}>
-              <Icon name="wa" />
-              וואטסאפ
-            </button>
-            <button type="button" className="btn" onClick={() => sheets.book(sl)}>
-              <Icon name="cal" />
-              קביעת פגישה
-            </button>
-            <button type="button" className="btn ghost" onClick={() => openComposer("task")}>
-              <Icon name="check" />
-              משימה
-            </button>
+            {lead.waUnread !== null && (
+              <Link className={"btn" + (lead.waUnread ? " wa" : "")} href={`/whatsapp?lead=${lead.id}`}>
+                <Icon name="send" />
+                שיחה במספר העסקי
+                {lead.waUnread > 0 && (
+                  <span className="wa-unread" aria-label={`${lead.waUnread} הודעות שלא נקראו`}>
+                    {lead.waUnread}
+                  </span>
+                )}
+              </Link>
+            )}
+            {perms.edit && (
+              <>
+                <a className="btn" href={`tel:${lead.phoneRaw}`} onClick={() => sheets.afterCall(sl)}>
+                  <Icon name="phone" />
+                  התקשרות
+                </a>
+                <button type="button" className="btn wa" onClick={() => sheets.wa(sl)}>
+                  <Icon name="wa" />
+                  וואטסאפ
+                </button>
+                <button type="button" className="btn" onClick={() => sheets.book(sl)}>
+                  <Icon name="cal" />
+                  קביעת פגישה
+                </button>
+                <button type="button" className="btn ghost" onClick={() => openComposer("task")}>
+                  <Icon name="check" />
+                  משימה
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -409,10 +431,73 @@ function Details({ lead, projects, people, perms }: { lead: LeadCardData; projec
         <dd>
           {fD(created)}.{created.getFullYear()}, {fT(created)}
         </dd>
-        <dt>דיוור</dt>
-        <dd>{lead.consent ? "יש אישור לקבל מידע שיווקי" : <span className="muted">אין אישור</span>}</dd>
+        <dt>אישור דיוור</dt>
+        <dd className="say">
+          {lead.consent ? (
+            <span>
+              יש אישור לקבל הודעות שיווק
+              {lead.consentNote && <small>{lead.consentNote}</small>}
+            </span>
+          ) : (
+            <span className="muted">אין אישור. אפשר לשלוח רק הודעות שאינן שיווק</span>
+          )}
+          {perms.edit &&
+            (lead.consent ? (
+              <Ask label="ביטול האישור" question="לבטל את האישור? בלי אישור לא יישלחו ללקוח הודעות שיווק." yes="כן, לבטל את האישור" onYes={() => runner(setConsentAction(lead.id, false))} />
+            ) : (
+              <Ask label="סימון שיש אישור" onYes={() => runner(setConsentAction(lead.id, true))} />
+            ))}
+        </dd>
+        <dt>הסרה מדיוורים</dt>
+        <dd className="say">
+          {lead.optOut ? (
+            <span className="out">
+              יש בקשת הסרה. לא יישלח שום דיוור
+              <small>{lead.optOut}</small>
+            </span>
+          ) : (
+            <span className="muted">אין בקשת הסרה</span>
+          )}
+          {perms.edit &&
+            (lead.optOut ? (
+              <Ask label="ביטול ההסרה" question="לבטל את בקשת ההסרה? רק אם הלקוח ביקש לחזור לקבל דיוורים." yes="כן, לבטל את ההסרה" onYes={() => runner(setOptOutAction(lead.id, false))} />
+            ) : (
+              <Ask label="סימון בקשת הסרה" onYes={() => runner(setOptOutAction(lead.id, true))} />
+            ))}
+        </dd>
       </dl>
     </div>
+  );
+}
+
+/** A small action next to a detail; with a question, it asks first. */
+function Ask({ label, question, yes, onYes }: { label: string; question?: string; yes?: string; onYes: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (asking)
+    return (
+      <span className="ask" role="group" aria-label={label}>
+        {question}
+        <span>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              setAsking(false);
+              onYes();
+            }}
+          >
+            {yes ?? "כן"}
+          </button>
+          <button type="button" className="btn sm ghost" onClick={() => setAsking(false)}>
+            לא
+          </button>
+        </span>
+      </span>
+    );
+  return (
+    <button type="button" className="link" onClick={() => (question ? setAsking(true) : onYes())}>
+      {label}
+    </button>
   );
 }
 

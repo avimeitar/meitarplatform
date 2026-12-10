@@ -5,7 +5,7 @@ export const PERMISSIONS = {
   "leads.edit": { group: "לקוחות", label: "לעדכן לקוחות: פרטים, שיחות, סטטוס ופגישות" },
   "leads.assign": { group: "לקוחות", label: "לשייך לקוחות לסוכנים" },
   "leads.bulk": { group: "לקוחות", label: "פעולות על כמה לקוחות יחד" },
-  "leads.bulk_message": { group: "לקוחות", label: "לשלוח וואטסאפ לכמה לקוחות יחד (תפוצה)" },
+  "leads.bulk_message": { group: "לקוחות", label: "לשלוח וואטסאפ לכמה לקוחות יחד מהוואטסאפ האישי, אחד אחד" },
   "leads.delete": { group: "לקוחות", label: "למחוק לקוחות" },
   "leads.export": { group: "לקוחות", label: "לייצא לקוחות לקובץ" },
   "leads.import": { group: "לקוחות", label: "לייבא לקוחות מקובץ, למשל מפיירברי" },
@@ -13,6 +13,9 @@ export const PERMISSIONS = {
   "tasks.assign": { group: "פגישות ומשימות", label: "לתת משימות לאנשים אחרים" },
   "reports.view": { group: "דוחות", label: "לראות את דשבורד המנהל, הביצועים, הפרויקטים והעסקאות" },
   "hours.manage": { group: "שעות עבודה", label: "לראות ולתקן את שעות העבודה של כולם, ולייצא לשכר" },
+  "whatsapp.chat": { group: "וואטסאפ", label: "לראות את השיחות במספר העסקי ולענות ללקוחות" },
+  "whatsapp.send": { group: "וואטסאפ", label: "לשלוח דיוורים מהמספר העסקי לכמה לקוחות יחד" },
+  "whatsapp.templates": { group: "וואטסאפ", label: "לנסח תבניות וואטסאפ ולהגיש אותן לאישור Meta" },
   "projects.manage": { group: "הגדרות", label: "להוסיף ולערוך פרויקטים" },
   "lists.manage": { group: "הגדרות", label: "לערוך רשימות: מקורות הגעה, סיבות ל״לא רלוונטי״, שמות סטטוסים, ומי נפגש עם הלקוחות" },
   "settings.manage": { group: "הגדרות", label: "חיבורים ומפתחות לקליטת לידים" },
@@ -55,20 +58,25 @@ export const BUILT_IN_ROLES: Record<BuiltInRoleKey, { name: string; description:
       "hours.manage",
       "projects.manage",
       "lists.manage",
+      "whatsapp.chat",
+      "whatsapp.templates",
     ],
   },
   agent: {
     name: "סוכן",
     description: "עובד עם לקוחות, פגישות ומשימות",
     locked: false,
-    permissions: ["leads.view_all", "leads.create", "leads.edit"],
+    permissions: ["leads.view_all", "leads.create", "leads.edit", "whatsapp.chat", "whatsapp.templates"],
   },
 };
 
 export type RoleLike = { locked: boolean; permissions: string[] };
 
-/** Only the system administrators have these: they cannot be given to any other role. */
-export const ADMIN_ONLY: Permission[] = ["archive.manage", "leads.bulk_message"];
+/**
+ * Only the system administrators have these: they cannot be given to any other role. Among them, WhatsApp to many
+ * clients at once, both ways: the administrators use it for marketing, everyone else writes to one client at a time.
+ */
+export const ADMIN_ONLY: Permission[] = ["archive.manage", "leads.bulk_message", "whatsapp.send"];
 
 /** The admin role always has everything, even permissions added in a later version. */
 export function rolePermissions(role: RoleLike): Set<Permission> {

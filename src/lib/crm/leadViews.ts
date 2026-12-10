@@ -132,8 +132,13 @@ function day(s: string | undefined): Date | null {
 
 // ---------------------------------------------------------------- the filters
 
-/** Every filter the clients list knows, as it appears in the address. The screen and its Excel export share them. */
-export const FILTER_KEYS = ["project", "source", "status", "owner", "when", "from", "to", "next", "reason", "campaign", "tries", "meeting", "consent", "email", "level"] as const;
+/**
+ * Every filter the clients list knows, as it appears in the address. The screen, its Excel export and the WhatsApp
+ * broadcasts share them. Project, source, status and client manager take several values: "?status=new,process".
+ */
+export const FILTER_KEYS = ["project", "source", "status", "owner", "when", "from", "to", "act", "next", "reason", "campaign", "tries", "meeting", "consent", "email", "bc", "bcr", "level"] as const;
+/** The filters that take several values. */
+export const MULTI_KEYS = ["project", "source", "status", "owner"] as const;
 /** What a saved view keeps: the built-in view it starts from, the filters, and the order. */
 export const VIEW_KEYS = ["view", ...FILTER_KEYS, "sort"] as const;
 
@@ -144,6 +149,44 @@ export const NEXT: Record<string, string> = { late: "באיחור", today: "הי
 export const TRIES: Record<string, string> = { "1": "שיחה אחת לפחות", "3": "3 ומעלה", "5": "5 ומעלה" };
 export const MEETING: Record<string, string> = { upcoming: "יש פגישה קרובה", held: "הייתה פגישה", none: "בלי פגישות" };
 export const YES_NO: Record<string, string> = { yes: "כן", no: "לא" };
+/** When anything last happened with the client: a call, a note, a message, a meeting. */
+export const ACT: Record<string, string> = { d1: "ב-24 השעות האחרונות", d7: "ב-7 הימים האחרונים", o7: "לפני יותר מ-7 ימים", o14: "לפני יותר משבועיים", o30: "לפני יותר מ-30 יום", o90: "לפני יותר מ-90 יום" };
+/** WhatsApp broadcasts: who got one at all ("bc"), and what came of it ("bcr"), in one broadcast or in any. */
+export const BC_ANY: Record<string, string> = { any: "קיבלו דיוור כלשהו", none: "לא קיבלו אף דיוור" };
+export const BCR: Record<string, string> = { replied: "השיבו", read: "קראו", unread: "לא קראו", failed: "ההודעה לא נמסרה", optout: "ביקשו הסרה" };
+
+/** Several values of one filter, as the address keeps them ("a,b"), each once. */
+export function many(v: string | undefined): string[] {
+  return [...new Set((v ?? "").split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 60);
+}
+
+/** Ids (of projects, of people) with "none" for "not set". */
+function idsOr(field: "projectId" | "ownerId", v: string): Prisma.LeadWhereInput | null {
+  const vals = many(v);
+  const ids = vals.filter((x) => x !== "none");
+  const or: Prisma.LeadWhereInput[] = [...(ids.length ? [{ [field]: { in: ids } }] : []), ...(vals.includes("none") ? [{ [field]: null }] : [])];
+  return or.length > 1 ? { OR: or } : (or[0] ?? null);
+}
+
+const BC_ID = /^[a-z0-9]{10,40}$/i;
+/** What came of a broadcast for one client, as a condition on the recipient. */
+const BCR_WHERE: Record<string, Prisma.BroadcastRecipientWhereInput> = {
+  replied: { repliedAt: { not: null } },
+  read: { OR: [{ status: "READ" }, { repliedAt: { not: null } }] },
+  unread: { status: { in: ["SENT", "DELIVERED"] }, repliedAt: null },
+  failed: { status: "FAILED" },
+  optout: { optedOutAt: { not: null } },
+};
+
+function broadcastFilter(bc: string | undefined, bcr: string | undefined): Prisma.LeadWhereInput | null {
+  if (bc === "none") return { broadcasts: { none: { sentAt: { not: null } } } };
+  const one = bc && BC_ID.test(bc) ? { broadcastId: bc } : {};
+  const result = bcr && BCR_WHERE[bcr] ? BCR_WHERE[bcr] : null;
+  if (result) return { broadcasts: { some: { ...one, ...result } } };
+  if (bc === "any") return { broadcasts: { some: { sentAt: { not: null } } } };
+  if (bc && BC_ID.test(bc)) return { broadcasts: { some: one } };
+  return null;
+}
 
 /** Leads that came in between two days, both included: a quick choice (?when=week) or two dates (?from=2026-11-01&to=2026-11-08). */
 export function createdRange(sp: Params, now = new Date()): { from: Date | null; to: Date | null } {
@@ -174,13 +217,22 @@ export function createdRange(sp: Params, now = new Date()): { from: Date | null;
 /** The filters in the address, as conditions on the clients. Unknown values are left out. */
 export function leadFilters(sp: Params, manager: boolean, now = new Date()): Prisma.LeadWhereInput[] {
   const filters: Prisma.LeadWhereInput[] = [];
-  if (sp.project) filters.push(sp.project === "none" ? { projectId: null } : { projectId: sp.project });
-  if (sp.source) filters.push({ source: sp.source });
-  if (sp.status && isLeadStatus(sp.status)) filters.push({ status: sp.status });
+  const project = sp.project ? idsOr("projectId", sp.project) : null;
+  if (project) filters.push(project);
+  // a source with a comma in its name still matches when it is chosen alone
+  if (sp.source) filters.push({ source: { in: [...new Set([...many(sp.source), sp.source.trim()])] } });
+  const statuses = many(sp.status).filter(isLeadStatus);
+  if (statuses.length) filters.push({ status: { in: statuses } });
   // by client manager: managers only
-  if (sp.owner && manager) filters.push(sp.owner === "none" ? { ownerId: null } : { ownerId: sp.owner });
+  const owner = sp.owner && manager ? idsOr("ownerId", sp.owner) : null;
+  if (owner) filters.push(owner);
   const range = createdRange(sp, now);
   if (range.from || range.to) filters.push({ createdAt: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lt: addDays(range.to, 1) } : {}) } });
+  const act = /^([do])(\d+)$/.exec(sp.act && ACT[sp.act] ? sp.act : "");
+  if (act) {
+    const since = new Date(now.getTime() - Number(act[2]) * 86_400_000);
+    filters.push({ lastActivityAt: act[1] === "d" ? { gte: since } : { lt: since } });
+  }
   const today = sod(now);
   const open = { status: { in: OPEN_STATUSES } };
   if (sp.next === "late") filters.push({ ...open, nextAt: { lt: today } });
@@ -200,6 +252,8 @@ export function leadFilters(sp: Params, manager: boolean, now = new Date()): Pri
   if (sp.level && isScoreLevel(sp.level)) filters.push(sp.level === "unknown" ? { status: { in: OPEN_STATUSES }, OR: [{ score: null }, { score: { level: "unknown" } }] } : { score: { level: sp.level } });
   if (sp.email === "yes") filters.push({ email: { not: null } });
   else if (sp.email === "no") filters.push({ email: null });
+  const bc = broadcastFilter(sp.bc, sp.bcr);
+  if (bc) filters.push(bc);
   return filters;
 }
 

@@ -21,4 +21,19 @@ describe("permissions", () => {
     expect(a.has("users.manage")).toBe(false);
     expect(a.has("leads.assign")).toBe(false);
   });
+  it("WhatsApp to many clients at once is only for the system administrators; conversations and templates are for everyone", () => {
+    // even a role that has it stored does not get it
+    const manager = rolePermissions({ locked: false, permissions: [...BUILT_IN_ROLES.manager.permissions, "whatsapp.send", "leads.bulk_message"] });
+    expect(manager.has("whatsapp.send")).toBe(false);
+    expect(manager.has("leads.bulk_message")).toBe(false);
+    expect(manager.has("whatsapp.chat")).toBe(true);
+    expect(manager.has("whatsapp.templates")).toBe(true);
+    const agent = rolePermissions({ locked: false, permissions: BUILT_IN_ROLES.agent.permissions });
+    expect(agent.has("whatsapp.chat")).toBe(true);
+    expect(agent.has("whatsapp.templates")).toBe(true);
+    expect(agent.has("whatsapp.send")).toBe(false);
+    const admin = rolePermissions({ locked: true, permissions: [] });
+    expect(admin.has("whatsapp.send")).toBe(true);
+    expect(admin.has("leads.bulk_message")).toBe(true);
+  });
 });

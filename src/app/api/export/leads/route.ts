@@ -24,11 +24,11 @@ export async function GET(req: Request) {
   // the same view, search and filters as the screen the button was pressed on
   const { where } = leadsQuery(u, Object.fromEntries(new URL(req.url).searchParams));
   const rows = await prisma.lead.findMany({ where, orderBy: { createdAt: "desc" }, take: 50_000, include: { project: { select: { name: true } }, owner: { select: { name: true } } } });
-  const head = ["שם", "טלפון", "אימייל", "פרויקט", "מקור הגעה", "סטטוס", "סיבה", "מנהל לקוח", "נוצר", "מתי לחזור", "ניסיונות בלי מענה", "אישור דיוור"];
+  const head = ["שם", "טלפון", "אימייל", "פרויקט", "מקור הגעה", "סטטוס", "סיבה", "מנהל לקוח", "נוצר", "מתי לחזור", "ניסיונות בלי מענה", "אישור דיוור", "ביקש הסרה מדיוורים"];
   const lines = [head.join(",")];
   for (const l of rows)
     lines.push(
-      [l.name, formatPhone(l.phone), l.email ?? "", l.project?.name ?? "", l.source, ST[l.status as LeadStatus]?.l ?? l.status, l.lostReason ?? "", l.owner?.name ?? "", when(l.createdAt), when(l.nextAt), l.attempts, l.consent ? "כן" : "לא"]
+      [l.name, formatPhone(l.phone), l.email ?? "", l.project?.name ?? "", l.source, ST[l.status as LeadStatus]?.l ?? l.status, l.lostReason ?? "", l.owner?.name ?? "", when(l.createdAt), when(l.nextAt), l.attempts, l.consent ? "כן" : "לא", l.optOutAt ? `כן, ${when(l.optOutAt)}` : ""]
         .map(cell)
         .join(","),
     );

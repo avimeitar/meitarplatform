@@ -35,6 +35,11 @@ export const BACKUP_TABLES = [
   "sourceCode",
   "metaLead",
   "savedView",
+  "waTemplate",
+  "broadcast",
+  "broadcastRecipient",
+  "waChat",
+  "waMessage",
   "auditLog",
   "archiveBatch",
   "archiveRecord",
@@ -42,7 +47,7 @@ export const BACKUP_TABLES = [
 type Table = (typeof BACKUP_TABLES)[number];
 
 /** Json fields that may be empty: an empty one is left out on restore, so the database keeps it empty. */
-const NULLABLE_JSON: Partial<Record<Table, string[]>> = { inquiry: ["payload"], auditLog: ["meta"] };
+const NULLABLE_JSON: Partial<Record<Table, string[]>> = { inquiry: ["payload"], auditLog: ["meta"], broadcastRecipient: ["params"] };
 
 export type Backup = { kind: "meitar-backup"; version: 1; createdAt: string; tables: Partial<Record<Table, Record<string, unknown>[]>> };
 

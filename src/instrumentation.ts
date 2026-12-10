@@ -1,4 +1,5 @@
-// Runs once when the server starts: base data (roles, projects), the first administrator, task reminders, and the Lead Ads safety net.
+// Runs once when the server starts: base data (roles, projects), the first administrator, task reminders, the Lead Ads
+// safety net, and the WhatsApp broadcasts sender.
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { bootstrap } = await import("./lib/bootstrap");
@@ -10,6 +11,9 @@ export async function register() {
     // Facebook and Instagram leads the webhook may have missed (only once a Meta app is set)
     const { startMetaPull } = await import("./lib/metaLeads");
     startMetaPull();
+    // broadcasts on the business WhatsApp number go out in the background (only once the number is connected)
+    const { startWhatsAppSender } = await import("./lib/whatsapp/broadcast");
+    startWhatsAppSender();
     // every client's level, kept up to date
     const { startScoring } = await import("./lib/crm/scoreStore");
     startScoring();

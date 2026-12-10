@@ -201,6 +201,12 @@ model Lead {
   nextAt         DateTime?
   closedAt       DateTime?
   consent        Boolean   @default(false)
+  /// when and how the consent to marketing messages was given (a form, by hand, a file)
+  consentAt      DateTime?
+  consentFrom    String?
+  /// asked not to get marketing messages: by a word or a button in WhatsApp, through Meta, or by hand
+  optOutAt       DateTime?
+  optOutHow      String?
   createdById    String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -212,12 +218,15 @@ model Lead {
   inquiries   Inquiry[]
   assignments LeadAssignment[]
   score       LeadScore?
+  waChat      WaChat?
+  broadcasts  BroadcastRecipient[]
 
   @@index([status])
   @@index([ownerId])
   @@index([createdAt])
   @@index([nextAt])
   @@index([projectId])
+  @@index([lastActivityAt])
 }
 
 model Inquiry {
@@ -590,6 +599,167 @@ model SavedView {
 
   @@index([createdById])
   @@index([forUserId])
+}
+
+// ---------------------------------------------------------------- WhatsApp: the business number, through Meta's Cloud API
+
+/// A message template. Its text keeps the system's field names, such as {לקוח}; what goes to Meta has {{1}}, {{2}}
+/// in their place, in the order they first appear. A business may start a conversation only with an approved one.
+model WaTemplate {
+  id           String      @id @default(cuid())
+  /// the name at Meta: lowercase English letters, digits and _
+  name         String
+  language     String      @default("he")
+  /// the name people see in the system
+  title        String
+  /// MARKETING | UTILITY
+  category     String
+  /// DRAFT (not sent to Meta yet) | PENDING | APPROVED | REJECTED | PAUSED | DISABLED
+  status       String      @default("DRAFT")
+  metaId       String?     @unique
+  /// none | text
+  headerKind   String      @default("none")
+  header       String?
+  body         String
+  footer       String?
+  /// [{ kind: "reply" | "optout" | "url" | "phone", text, url?, phone? }]
+  buttons      Json        @default("[]")
+  /// an example for each field, by the field's name, for Meta's review
+  examples     Json        @default("{}")
+  /// why Meta rejected or paused it
+  reason       String?
+  /// the category it was submitted with, when Meta changed it
+  categoryWas  String?
+  submittedAt  DateTime?
+  createdById  String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  broadcasts   Broadcast[]
+
+  @@unique([name, language])
+}
+
+/// One message (an approved template) to many clients: chosen by a filter of the clients list or by hand.
+model Broadcast {
+  id            String               @id @default(cuid())
+  name          String
+  /// DRAFT | SCHEDULED | SENDING | PAUSED | DONE | CANCELED
+  status        String               @default("DRAFT")
+  templateId    String?
+  template      WaTemplate?          @relation(fields: [templateId], references: [id])
+  /// who gets it: {"mode":"filter","filter":{...the clients list address}} or {"mode":"ids","ids":[...]}
+  audience      Json                 @default("{}")
+  /// leave out clients who got a broadcast in the last 7 days
+  skipRecent    Boolean              @default(true)
+  /// what goes in each field: {"<field>": {"from": "lead" | "fixed", "value": "...", "fallback": "..."}}
+  fill          Json                 @default("{}")
+  /// when to start; empty: as soon as it is confirmed
+  sendAt        DateTime?
+  confirmedAt   DateTime?
+  confirmedById String?
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  /// why it stopped: a person paused it, or Meta (a paused template, a payment problem, a limit)
+  pausedWhy     String?
+  createdById   String
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  recipients    BroadcastRecipient[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+/// A client in a broadcast, and what happened to the message: sent, delivered, read, replied, or why not.
+model BroadcastRecipient {
+  id          String    @id @default(cuid())
+  broadcastId String
+  broadcast   Broadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  leadId      String
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  phone       String
+  /// QUEUED | SENDING | SENT | DELIVERED | READ | FAILED | SKIPPED
+  status      String    @default("QUEUED")
+  /// the words that went into the fields
+  params      Json?
+  /// Meta's id for the message
+  waId        String?   @unique
+  errorCode   Int?
+  error       String?
+  tries       Int       @default(0)
+  nextTryAt   DateTime?
+  sentAt      DateTime?
+  deliveredAt DateTime?
+  readAt      DateTime?
+  repliedAt   DateTime?
+  /// the client asked to stop marketing messages in answer to this one
+  optedOutAt  DateTime?
+
+  @@unique([broadcastId, leadId])
+  @@index([broadcastId, status])
+  @@index([leadId, sentAt])
+  @@index([status, nextTryAt])
+}
+
+/// A conversation with one phone number on the business number.
+model WaChat {
+  id          String      @id @default(cuid())
+  /// the client's number, E.164
+  phone       String      @unique
+  leadId      String?     @unique
+  lead        Lead?       @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  /// the name the client has in WhatsApp
+  profileName String?
+  /// the client's last message: for 24 hours after it, any reply may be sent (after that, only a template)
+  lastInAt    DateTime?
+  lastAt      DateTime    @default(now())
+  /// a short line for the list
+  preview     String?
+  unread      Int         @default(0)
+  /// in the conversations screen: the client wrote, or a person sent something (a broadcast alone does not open one)
+  listed      Boolean     @default(false)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  messages    WaMessage[]
+
+  @@index([listed, lastAt])
+}
+
+model WaMessage {
+  id          String    @id @default(cuid())
+  chatId      String
+  chat        WaChat    @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  /// in | out
+  direction   String
+  /// Meta's id for the message (wamid...)
+  waId        String?   @unique
+  /// text | template | image | video | audio | document | sticker | location | contacts | button | interactive | reaction | unsupported
+  kind        String
+  text        String    @default("")
+  /// a template that was sent: its header, footer and buttons as the client saw them
+  templateId  String?
+  header      String?
+  footer      String?
+  buttons     String[]
+  /// an answer to an earlier message (its waId)
+  replyTo     String?
+  /// a file from the client: Meta's id for it, its type and name
+  mediaId     String?
+  mediaType   String?
+  mediaName   String?
+  /// out: QUEUED | SENT | DELIVERED | READ | FAILED; in: RECEIVED
+  status      String    @default("SENT")
+  errorCode   Int?
+  error       String?
+  /// who sent it from the system
+  userId      String?
+  broadcastId String?
+  deliveredAt DateTime?
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([chatId, createdAt])
+  @@index([broadcastId])
 }
 
 // Time someone was actually using the system: touches (a key, a tap, a click, scrolling) a few minutes apart

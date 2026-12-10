@@ -79,6 +79,15 @@ export const AUDIT_LABELS: Record<string, string> = {
   "settings.require_code": "שינוי חובת קוד בכניסה",
   "settings.lock": "נעילה או פתיחה של הכניסה למשתמשים",
   "auth.blocked_locked": "ניסיון כניסה כשהכניסה נעולה",
+  "whatsapp.template_submit": "הגשת תבנית וואטסאפ לאישור Meta",
+  "whatsapp.template_delete": "מחיקת תבנית וואטסאפ",
+  "whatsapp.broadcast_confirm": "אישור דיוור וואטסאפ",
+  "whatsapp.broadcast_pause": "עצירת דיוור וואטסאפ",
+  "whatsapp.broadcast_resume": "המשך דיוור וואטסאפ",
+  "whatsapp.broadcast_cancel": "ביטול דיוור וואטסאפ",
+  "whatsapp.rules": "שינוי כללי הדיוורים בוואטסאפ",
+  "whatsapp.optout": "סימון או ביטול הסרה מדיוורים",
+  "whatsapp.broadcast_export": "ייצוא דוח דיוור לאקסל",
 };
 
 export function maskPhone(p: string | null | undefined): string {
