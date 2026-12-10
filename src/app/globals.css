@@ -1257,3 +1257,20 @@ a.cev,a.mev{text-decoration:none}
 .wa-list li small{color:var(--ink-3);font-size:var(--fs-1)}
 .wa-list li.done{background:var(--wa-50)}
 .wa-list .btn{flex:none}
+
+/* team: the agents list and one agent's page */
+.team-table a.team-n{font-weight:600;color:var(--navy);text-decoration:underline;text-underline-offset:3px}
+.team-table a.team-n.late{color:var(--red)}
+.team-on{color:var(--green, #1E8E5A);font-weight:500}
+.team-h{margin:4px 0 10px;font-size:var(--fs-3)}
+.team-rep .kpi small{display:block;margin-top:4px;font-size:var(--fs-1);color:var(--ink-3)}
+.team-rep .kpi b a{color:var(--red);text-decoration:none}
+.team-status{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.team-status a{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;text-decoration:none;color:var(--ink)}
+.team-status b{font-variant-numeric:tabular-nums}
+.team-recent{list-style:none;margin:0;padding:0}
+.team-recent li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px;padding:9px 0;border-top:1px solid var(--line-soft)}
+.team-recent li:first-child{border-top:0}
+.team-recent svg{width:16px;height:16px;margin-top:3px;color:var(--ink-3)}
+.team-recent time{font-size:var(--fs-1);color:var(--ink-3);white-space:nowrap}
+.team-recent .lk small{white-space:normal;overflow-wrap:anywhere}

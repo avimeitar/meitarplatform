@@ -40,6 +40,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "ניהול",
     items: [
+      { href: "/team", label: "נציגים", icon: "users", need: ["reports.view"] },
       { href: "/performance", label: "ביצועים", icon: "chart", need: ["reports.view"] },
       { href: "/projects", label: "פרויקטים", icon: "grid", need: ["reports.view"] },
       { href: "/deals", label: "עסקאות סגורות", icon: "key", need: ["reports.view"] },
