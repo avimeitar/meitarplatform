@@ -147,6 +147,8 @@ export type NewLeadInput = {
   page?: string | null;
   payload?: unknown;
   externalId?: string | null;
+  /** the number came in a digit short or long: kept so the lead is not lost, and the card says to check it */
+  phoneSuspect?: boolean;
 };
 
 /** Creates a lead, or adds the inquiry to the existing lead with the same phone number. */
@@ -206,7 +208,7 @@ export async function createOrMergeLead(
   await addActivity(tx, rec, lead.id, {
     kind: "in",
     text: by ? `לקוח חדש נוסף ידנית. מקור: ${input.source}` : `לקוח חדש נכנס. מקור: ${input.source}`,
-    auto: owner ? `שויך ל${owner.name}` : null,
+    auto: [owner ? `שויך ל${owner.name}` : null, input.phoneSuspect ? "מספר הטלפון לא נראה תקין (חסרה או מיותרת ספרה), כדאי לבדוק" : null].filter(Boolean).join(". ") || null,
     userId: by?.id ?? null,
   });
   return { leadId: lead.id, duplicate: false, ownerName: owner?.name ?? null, ownerId };

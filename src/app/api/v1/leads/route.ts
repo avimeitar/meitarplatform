@@ -89,6 +89,7 @@ async function take(key: ApiKeyRow, data: Body): Promise<Response> {
   const input = {
     name: lead.name ?? NO_NAME,
     phone: lead.phone,
+    phoneSuspect: lead.phoneSuspect,
     email: lead.email,
     source,
     projectId,
