@@ -13,9 +13,10 @@ import { useLeadSheets, useMessages, waLink, type SheetLead } from "@/components
 import { TaskList, type TaskItem } from "@/components/crm/TaskList";
 import { ScorePanel, type ScoreView } from "@/components/crm/Score";
 import { useToast } from "@/components/ui/Overlays";
+import { DEFAULT_DUE, DueChooser, dueInput, type Due } from "@/components/crm/DueChooser";
 import { useRunner } from "@/components/ui/useRunner";
 import { MAIN, ST, type LeadStatus } from "@/lib/crm/constants";
-import { addDays, dayFull, dayLabel, fD, fT, iso, nextWorkday, relTime, sod } from "@/lib/crm/dates";
+import { dayFull, dayLabel, fD, fT, iso, relTime } from "@/lib/crm/dates";
 
 export type Activity = { id: string; kind: string; direction: string | null; text: string; auto: string | null; tags: string[]; userName: string | null; createdAt: string };
 export type MeetingItem = { id: string; startAt: string; place: string; status: string; confirmed: boolean; projectName: string; setByName: string | null; hostName: string | null; canEdit: boolean };
@@ -575,32 +576,14 @@ function NoteComposer({ onSave }: { onSave: (text: string) => Promise<{ ok: bool
 function TaskComposer({ leadId, people, canAssign, meId, defaultUser }: { leadId: string; people: { id: string; name: string }[]; canAssign: boolean; meId: string; defaultUser: string; onDone: () => void }) {
   const runner = useRunner();
   const [title, setTitle] = useState("");
-  const next = nextWorkday();
-  const [day, setDay] = useState(iso(next));
-  const [time, setTime] = useState("10:00");
+  const [due, setDue] = useState<Due>(DEFAULT_DUE);
   const [userId, setUserId] = useState(canAssign ? defaultUser : meId);
   const [busy, setBusy] = useState(false);
-  const days = [sod(new Date()), ...Array.from({ length: 6 }, (_, i) => addDays(sod(new Date()), i + 1))].filter((d) => d.getDay() !== 6);
+  const when = dueInput(due);
   return (
     <div className="cpane">
       <textarea rows={2} placeholder="מה צריך לעשות?" aria-label="משימה" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <div className="frow">
-        <label className="fld">
-          <span>מתי</span>
-          <select value={day} onChange={(e) => setDay(e.target.value)}>
-            {days.map((d) => (
-              <option key={iso(d)} value={iso(d)}>
-                {dayLabel(d)}
-                {dayLabel(d).includes(" ") ? "" : ` (${fD(d)})`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="fld">
-          <span>שעה</span>
-          <input type="time" step={60} value={time} onChange={(e) => setTime(e.target.value)} />
-        </label>
-      </div>
+      <DueChooser value={due} onChange={setDue} />
       {canAssign && (
         <label className="fld">
           <span>למי</span>
@@ -619,12 +602,16 @@ function TaskComposer({ leadId, people, canAssign, meId, defaultUser }: { leadId
         <button
           type="button"
           className="btn primary"
-          disabled={title.trim().length < 2 || busy}
+          disabled={title.trim().length < 2 || !when || busy}
           onClick={async () => {
+            if (!when) return;
             setBusy(true);
-            const r = await runner(addTaskAction({ title, day, time, userId, leadId }));
+            const r = await runner(addTaskAction({ title, ...when, userId, leadId }));
             setBusy(false);
-            if (r.ok) setTitle("");
+            if (r.ok) {
+              setTitle("");
+              setDue(DEFAULT_DUE);
+            }
           }}
         >
           {busy ? "מוסיפים…" : "הוספת משימה"}

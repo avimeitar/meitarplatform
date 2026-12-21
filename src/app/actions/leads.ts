@@ -361,8 +361,10 @@ export async function deleteLeadAction(leadId: string): Promise<ActionResult> {
 
 const taskSchema = z.object({
   title: z.string().trim().min(2, "צריך לכתוב מה לעשות").max(300),
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "צריך לבחור יום"),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "צריך לבחור יום").optional(),
   time: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
+  // "בעוד חצי שעה", "בעוד 45 דקות": counted from now on the server, up to two weeks ahead
+  inMinutes: z.number().int().min(1, "צריך לבחור מתי").max(14 * 24 * 60, "אפשר עד שבועיים קדימה").optional(),
   userId: z.string().optional(),
   leadId: z.string().optional(),
 });
@@ -379,9 +381,14 @@ export async function addTaskAction(input: z.input<typeof taskSchema>): Promise<
       assignee = t.id;
     }
     if (p.leadId) await leadFor(u, p.leadId);
-    const [y, mo, d] = p.day.split("-").map(Number);
-    const [hh, mm] = (p.time ?? "10:00").split(":").map(Number);
-    const dueAt = new Date(y, mo - 1, d, hh, mm);
+    let dueAt: Date;
+    if (p.inMinutes) dueAt = new Date(Date.now() + p.inMinutes * 60_000);
+    else {
+      if (!p.day) throw new ActionError("צריך לבחור מתי");
+      const [y, mo, d] = p.day.split("-").map(Number);
+      const [hh, mm] = (p.time ?? "10:00").split(":").map(Number);
+      dueAt = new Date(y, mo - 1, d, hh, mm);
+    }
     const { undoId } = await withUndo(u.id, "הוספת משימה", (tx, rec) => crm.addTask(tx, rec, { leadId: p.leadId || null, userId: assignee, title: p.title, dueAt, createdById: u.id }));
     refresh();
     const name = assignee === u.id ? null : (await prisma.user.findUnique({ where: { id: assignee }, select: { name: true } }))?.name;

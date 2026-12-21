@@ -6,25 +6,25 @@ import { Icon } from "@/components/Icon";
 import { LeadPicker, type PickedLead } from "@/components/crm/LeadPicker";
 import { useDrawer } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
-import { addDays, dayLabel, fD, iso, nextWorkday, sod } from "@/lib/crm/dates";
+import { DEFAULT_DUE, DueChooser, dueInput, type Due } from "@/components/crm/DueChooser";
 
 function TaskForm({ people, meId, canAssign }: { people: { id: string; name: string }[]; meId: string; canAssign: boolean }) {
   const drawer = useDrawer();
   const runner = useRunner();
   const [title, setTitle] = useState("");
-  const [day, setDay] = useState(iso(nextWorkday()));
-  const [time, setTime] = useState("10:00");
+  const [due, setDue] = useState<Due>(DEFAULT_DUE);
   const [userId, setUserId] = useState(meId);
   const [lead, setLead] = useState<PickedLead | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const days = Array.from({ length: 10 }, (_, i) => addDays(sod(new Date()), i)).filter((d) => d.getDay() !== 6);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
     if (title.trim().length < 2) return setError("צריך לכתוב מה לעשות");
+    const when = dueInput(due);
+    if (!when) return setError("צריך לכתוב בעוד כמה דקות או שעות");
     setBusy(true);
-    const r = await runner(addTaskAction({ title, day, time, userId, leadId: lead?.id }));
+    const r = await runner(addTaskAction({ title, ...when, userId, leadId: lead?.id }));
     setBusy(false);
     if (r.ok) drawer.close();
     else setError(r.error);
@@ -36,23 +36,7 @@ function TaskForm({ people, meId, canAssign }: { people: { id: string; name: str
         <textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
       <LeadPicker value={lead} onChange={setLead} label="לאיזה לקוח (לא חובה)" />
-      <div className="frow">
-        <label className="fld">
-          <span>עד מתי</span>
-          <select value={day} onChange={(e) => setDay(e.target.value)}>
-            {days.map((d) => (
-              <option key={iso(d)} value={iso(d)}>
-                {dayLabel(d)}
-                {dayLabel(d).includes(" ") ? "" : ` (${fD(d)})`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="fld">
-          <span>שעה</span>
-          <input type="time" step={60} value={time} onChange={(e) => setTime(e.target.value)} />
-        </label>
-      </div>
+      <DueChooser value={due} onChange={setDue} label="עד מתי" />
       {canAssign && (
         <label className="fld">
           <span>למי</span>
