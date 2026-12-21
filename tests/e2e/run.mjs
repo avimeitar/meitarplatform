@@ -108,8 +108,10 @@ try {
 
   // ---- lists, and who meets the clients ----
   await a.goto(`${BASE}/settings`);
-  await a.waitForSelector(".set-host select");
-  await a.selectOption(".set-host select", { label: "דרור דוגמה" });
+  // the second choice on the screen: the first is who gets new clients
+  const hostPick = 'label.set-host:has(span:text-is("מי נפגש עם הלקוחות")) select';
+  await a.waitForSelector(hostPick);
+  await a.selectOption(hostPick, { label: "דרור דוגמה" });
   ok("a manager sets who meets the clients", (await toast(a)).includes("דרור"));
   const newSource = "יריד נדל״ן " + (Date.now() % 1000);
   await a.fill('.set-add input[placeholder="מקור חדש"]', newSource);
