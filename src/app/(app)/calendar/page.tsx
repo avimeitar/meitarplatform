@@ -71,11 +71,25 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
     AND: [scope, who === "mine" ? mineWhere : {}, ...filterWhere(filters), showCancelled ? {} : { status: { notIn: NOT_ON_CALENDAR } }, { startAt: { gte: start, lt: end } }],
   };
   const byStatus = sp.color === "status";
-  const [rows, staleCount, joined] = await Promise.all([
+  const tomorrowEnd = addDays(today, 2);
+  const [rows, staleCount, joined, soon] = await Promise.all([
     prisma.meeting.findMany({ where, orderBy: { startAt: "asc" }, take: 3000, include }),
     prisma.meeting.count({ where: { AND: [scope, who === "mine" ? mineWhere : {}, { status: "set", startAt: { lt: now } }] } }),
     prisma.user.findMany({ orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true } }),
+    // today and tomorrow, still to happen: who confirmed coming and who didn't yet
+    prisma.meeting.findMany({
+      where: { AND: [scope, who === "mine" ? mineWhere : {}, ...filterWhere(filters), { status: "set", startAt: { gte: now, lt: tomorrowEnd } }] },
+      select: { startAt: true, confirmed: true },
+    }),
   ]);
+  const tomorrow = addDays(today, 1);
+  const confirm = [
+    { label: "היום", day: today },
+    { label: "מחר", day: tomorrow },
+  ].map(({ label, day }) => {
+    const list = soon.filter((m) => iso(m.startAt) === iso(day));
+    return { label, day, yes: list.filter((m) => m.confirmed).length, no: list.filter((m) => !m.confirmed).length };
+  });
   const colorOf = colorIndex(joined.map((x) => x.id));
   const tone = (id: string | null | undefined) => (id ? (colorOf.get(id) ?? NO_PERSON_COLOR) : NO_PERSON_COLOR);
   const meetings: CalMeeting[] = rows.map((m) => ({
@@ -208,6 +222,19 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
           {staleCount === 1 ? "פגישה אחת שעברה מחכה לסימון מה קרה" : `${staleCount} פגישות שעברו מחכות לסימון מה קרה`}
         </Link>
       )}
+      {confirm.some((c) => c.yes + c.no > 0) && (
+        <div className="cal-confirm" aria-label="אישורי הגעה">
+          {confirm
+            .filter((c) => c.yes + c.no > 0)
+            .map((c) => (
+              <Link key={c.label} href={href({ mode: "day", date: iso(c.day) })}>
+                <b>{c.label}:</b>
+                <span className="y">{c.yes} אישרו הגעה</span>
+                <span className="n">{c.no} עוד לא אישרו</span>
+              </Link>
+            ))}
+        </div>
+      )}
       {!byStatus && legendRows.length > 0 && (
         <ul className="cal-legend" aria-label="מי בצבע מה">
           {legendRows.map((p) => {
@@ -220,7 +247,7 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
               </li>
             );
           })}
-          <li className="cal-legend-how">הצבע: מי שנפגש עם הלקוח. הפס בצד: מי שקבע.</li>
+          <li className="cal-legend-how">הצבע: מי שנפגש עם הלקוח. הפס בצד: מי שקבע. היום ומחר: מסגרת ירוקה = אישר/ה הגעה, אדומה ומפוספסת = עוד לא.</li>
         </ul>
       )}
       <MeetingsCalendar
