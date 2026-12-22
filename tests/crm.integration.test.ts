@@ -822,4 +822,95 @@ d("automations, campaign costs and Meta events on a real database", () => {
     expect(run?.status).toBe("SENT");
     expect(await prisma.automationRun.count({ where: { kind: "capi", leadId: b.id } })).toBe(0);
   });
+
+});
+
+d("copying from Fireberry on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  let by: { id: string; name: string };
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "ArchiveRecord", "ArchiveBatch", "Setting" CASCADE');
+    const role = await prisma.role.upsert({ where: { key: "fb-agent" }, update: {}, create: { key: "fb-agent", name: "סוכן פיירברי", permissions: [] } });
+    const u = await prisma.user.upsert({ where: { email: "fb@users.meitar.invalid" }, update: {}, create: { id: "u-fb", name: "סוכנת פיירברי", email: "fb@users.meitar.invalid", roleId: role.id } });
+    by = { id: u.id, name: u.name };
+  });
+  afterAll(async () => {
+    await prisma?.$disconnect();
+  });
+
+  it("Fireberry copy: tasks and meetings ahead, the client here, out of the archive or new, and never twice", async () => {
+    const fbf = await import("@/lib/fireberryFuture");
+    const archive = await import("@/lib/archive");
+    const repId = "aaaaaaaa-0000-4000-8000-000000000001";
+    const hostFb = "aaaaaaaa-0000-4000-8000-000000000002";
+    const host = await prisma.user.create({ data: { id: "u-fb-dror", name: "דרור פיירברי", email: "fb-dror@users.meitar.invalid", roleId: (await prisma.user.findUniqueOrThrow({ where: { id: by.id } })).roleId } });
+    // one client already here, one in the archive (with a note from before), one new
+    const here = await prisma.lead.create({ data: { name: "כבר כאן", phone: "+972500000901", source: "פייסבוק" } });
+    const gone = await prisma.lead.create({ data: { name: "בארכיון", phone: "+972500000902", source: "פייסבוק", status: "lost", activities: { create: { kind: "note", text: "הערה מלפני הארכיון" } } } });
+    await archive.archiveSelected(by, [gone.id]);
+    const task = (id: string, client: string, due: string | null, done = false) => ({ id, clientId: client, owner: repId, ownerName: "סוכנת פיירברי", subject: `משימה ${id.slice(0, 1)}`, description: "", due, created: "2026-12-01T10:00:00", done, doneAt: null });
+    const g = (n: number) => `${n}`.repeat(8) + "-0000-0000-0000-000000000000";
+    const client = (id: string, phone: string, name: string, extra: Partial<import("@/lib/fireberryFuture").FbClient> = {}) => ({ id, name, phone, rawPhone: phone, email: "", status: "בתהליך", source: "ספק ב", owner: repId, ownerName: "סוכנת פיירברי", created: "2026-11-01T10:00:00", next: null, notes: [], tasks: [], meetings: [], ...extra });
+    const b: import("@/lib/fireberryFuture").Bundle = {
+      at: new Date().toISOString(),
+      reps: [repId],
+      since: "2026-12-01",
+      users: [{ id: repId, name: "סוכנת פיירברי", active: true }, { id: hostFb, name: "דרור פיירברי", active: true }],
+      futureTasks: [g(1), g(2), g(3)],
+      futureMeetings: [g(7)],
+      loose: 0,
+      clients: [
+        client(g(11), here.phone, "כבר כאן", { tasks: [task(g(1), g(11), "2099-01-05T10:00:00"), task(g(4), g(11), null)], notes: [{ id: g(5), text: "הערה מפיירברי", created: "2026-11-02T10:00:00", by: "סוכנת פיירברי" }] }),
+        client(g(12), "+972500000902", "בארכיון", { tasks: [task(g(2), g(12), "2099-01-06T10:00:00")] }),
+        client(g(13), "+972500000903", "חדש", {
+          tasks: [task(g(3), g(13), "2099-01-07T10:00:00"), task(g(6), g(13), "2026-11-01T10:00:00", true)],
+          meetings: [{ id: g(7), clientId: g(13), clientName: "חדש", owner: repId, ownerName: "סוכנת פיירברי", agent: hostFb, agentName: "דרור פיירברי", start: "2099-01-08T16:00:00", end: null, status: 5, statusName: "אושר למחר", place: "", subject: "מטרו", description: "", created: "2026-12-01T10:00:00" },
+            { id: g(8), clientId: g(13), clientName: "חדש", owner: repId, ownerName: "סוכנת פיירברי", agent: null, agentName: null, start: "2026-11-20T10:00:00", end: null, status: 3, statusName: "תואמה", place: "", subject: "ישנה", description: "", created: "2026-11-10T10:00:00" },
+          ],
+        }),
+        client(g(14), "", "בלי טלפון", { phone: null }),
+      ],
+    };
+    const plan = await fbf.makePlan(b);
+    expect(plan.clients.map((c) => [c.name, c.where])).toEqual(
+      expect.arrayContaining([["כבר כאן", "active"], ["בארכיון", "archive"], ["חדש", "new"], ["בלי טלפון", "nophone"]]),
+    );
+    const map = Object.fromEntries(plan.people.map((p) => [p.name, p.userId]));
+    expect(map["סוכנת פיירברי"]).toBe(by.id);
+    expect(map["דרור פיירברי"]).toBe(host.id);
+
+    const r = await fbf.applyBundle(b, map, by);
+    expect(r).toMatchObject({ clients: 3, restored: 1, created: 1, tasks: 3, meetings: 1, skipped: 1, failed: [] });
+    // the tasks ahead are the rep's; the rest is history, with no user so it doesn't count as today's work
+    expect(await prisma.task.count({ where: { externalId: { startsWith: "fbt:" }, userId: by.id } })).toBe(3);
+    const hist = await prisma.activity.findMany({ where: { externalId: { not: null } }, select: { userId: true, kind: true } });
+    expect(hist.length).toBe(4);
+    // a meeting that was is a line in the history, not a meeting waiting to be marked
+    expect(hist.filter((a) => a.kind === "meeting")).toHaveLength(1);
+    expect(await prisma.meeting.count({ where: { startAt: { lt: new Date() }, lead: { phone: "+972500000903" } } })).toBe(0);
+    // no extra notice on the cards: they look like any lead
+    expect(await prisma.activity.count({ where: { kind: "system" } })).toBe(0);
+    expect(hist.every((a) => a.userId === null)).toBe(true);
+    // out of the archive, with what it had there, and no longer in the archive
+    const back = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000902" }, include: { activities: true, inquiries: true } });
+    expect(back.activities.some((a) => a.text === "הערה מלפני הארכיון")).toBe(true);
+    expect(back.status).toBe("process");
+    expect(back.ownerId).toBe(by.id);
+    expect(await prisma.archiveRecord.count({ where: { kind: "lead", phone: "+972500000902" } })).toBe(0);
+    // the new one: marked as copied, so the automations leave it alone; its meeting is confirmed, with Dror as host
+    const fresh = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000903" }, include: { inquiries: true, meetings: true } });
+    expect(fresh.inquiries.some((i) => (i.payload as { fireberry?: boolean })?.fireberry === true)).toBe(true);
+    expect(fresh.meetings[0]).toMatchObject({ status: "set", confirmed: true, hostId: host.id, setById: by.id });
+    expect(fresh.nextAt?.getFullYear()).toBe(2099);
+    // the client already here keeps its card
+    expect(await prisma.lead.count({ where: { phone: here.phone } })).toBe(1);
+
+    // again: nothing is added twice
+    const again = await fbf.applyBundle(b, map, by);
+    expect(again).toMatchObject({ restored: 0, created: 0, tasks: 0, meetings: 0, history: 0 });
+    expect((await fbf.makePlan(b)).fresh).toEqual({ tasks: 0, meetings: 0, history: 0 });
+  });
 });
