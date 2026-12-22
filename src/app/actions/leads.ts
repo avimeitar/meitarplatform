@@ -201,7 +201,7 @@ export async function meetingStateAction(meetingId: string, state: string): Prom
 }
 
 const meetingEdit = z.object({
-  note: z.string().max(2000, "התיאור ארוך מדי. אפשר עד 2000 תווים").optional(),
+  note: z.string().max(8000, "התיאור ארוך מדי. אפשר עד 8000 תווים").optional(),
   projectId: z.string().nullable().optional(),
   hostId: z.string().nullable().optional(),
 });
