@@ -61,6 +61,9 @@ export type Bundle = {
   futureMeetings: string[];
   /** open tasks and meetings ahead that belong to no client (or to another kind of record): they are counted, not copied */
   loose: number;
+  /** clients that came because they are new in Fireberry (opened from `newSince` on): they go to their Fireberry owner */
+  newLeads?: string[];
+  newSince?: string | null;
 };
 
 const s = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : v == null ? "" : String(v).trim());
@@ -145,7 +148,7 @@ const ACCOUNT_FIELDS = "accountid,accountname,telephone1,telephone2,emailaddress
 const NOTE_FIELDS = "noteid,notetext,createdon,createdbyname,objectid";
 
 /** Reads from Fireberry everything that is ahead for these reps, and the clients it belongs to with their history. */
-export async function collect(fb: Fireberry, reps: string[], now = new Date(), overdueDays = 14): Promise<Bundle> {
+export async function collect(fb: Fireberry, reps: string[], now = new Date(), overdueDays = 14, newDays = 0): Promise<Bundle> {
   reps.forEach(safeId);
   const today = fbDay(now);
   const since = fbDay(new Date(now.getTime() - overdueDays * 86_400_000));
@@ -165,7 +168,12 @@ export async function collect(fb: Fireberry, reps: string[], now = new Date(), o
   const nextIds: string[] = [];
   for (const id of reps) for (const f of ["nextactiondate", "nextactivitydate"]) nextIds.push(...(await fb.query(OBJ.account, `(ownerid = '${id}') AND (${f} >= '${today}')`, "accountid")).map((a) => s(a.accountid)));
 
-  const ids = [...new Set([...futureTasks.map((t) => t.clientId), ...futureMeetings.map((m) => m.clientId), ...nextIds].filter((x): x is string => !!x))];
+  // new clients of the reps: opened in Fireberry in the last `newDays` days
+  const newSince = newDays > 0 ? fbDay(new Date(now.getTime() - newDays * 86_400_000)) : null;
+  const newIds: string[] = [];
+  if (newSince) for (const id of reps) newIds.push(...(await fb.query(OBJ.account, `(ownerid = '${id}') AND (createdon >= '${newSince}')`, "accountid")).map((a) => s(a.accountid)));
+
+  const ids = [...new Set([...futureTasks.map((t) => t.clientId), ...futureMeetings.map((m) => m.clientId), ...nextIds, ...newIds].filter((x): x is string => !!x))];
   const loose = futureTasks.filter((t) => !t.clientId).length + futureMeetings.filter((m) => !m.clientId).length;
 
   const accounts = await fb.queryIds(OBJ.account, "accountid", ids, ACCOUNT_FIELDS);
@@ -215,6 +223,8 @@ export async function collect(fb: Fireberry, reps: string[], now = new Date(), o
     futureTasks: futureTasks.filter((t) => t.clientId && ids.includes(t.clientId)).map((t) => t.id),
     futureMeetings: futureMeetings.filter((m) => m.clientId && ids.includes(m.clientId)).map((m) => m.id),
     loose,
+    newLeads: [...new Set(newIds)],
+    newSince,
   };
 }
 
@@ -237,6 +247,9 @@ export function matchUser(fbName: string, users: Person[]): string {
 
 export type Where = "active" | "archive" | "new" | "nophone";
 
+/** A client new in Fireberry goes to its owner there; any other goes to the rep of its task or meeting. */
+const isNew = (c: FbClient, b: Bundle) => (b.newLeads ?? []).includes(c.id);
+
 export type ClientPlan = {
   id: string;
   name: string;
@@ -253,6 +266,10 @@ export type ClientPlan = {
   /** not copied yet: tasks ahead, meetings ahead, history */
   fresh: { tasks: number; meetings: number; history: number };
   first: string | null;
+  /** came because it is new in Fireberry */
+  isNew: boolean;
+  /** here it is someone else's: the name of who has it now (it moves to `owner`) */
+  moveFrom: string | null;
 };
 
 export type Plan = {
@@ -261,7 +278,8 @@ export type Plan = {
   reps: { fbId: string; name: string; tasks: number; meetings: number; clients: number; userId: string }[];
   /** every Fireberry person who appears on what is copied, and who they are here */
   people: { name: string; userId: string }[];
-  totals: { clients: number; active: number; archive: number; new: number; nophone: number; tasks: number; meetings: number; history: number; copied: number; loose: number };
+  totals: { clients: number; active: number; archive: number; new: number; nophone: number; tasks: number; meetings: number; history: number; copied: number; loose: number; newLeads: number; moves: number };
+  newSince: string | null;
   /** what is not here yet: the tasks, meetings and history records a copy now adds */
   fresh: { tasks: number; meetings: number; history: number };
 };
@@ -294,7 +312,10 @@ function ownerOf(c: FbClient, b: Bundle): string {
 export async function makePlan(b: Bundle): Promise<Plan> {
   const users = await prisma.user.findMany({ where: { deletedAt: null }, select: { id: true, name: true, active: true } });
   const phones = b.clients.map((c) => c.phone).filter((p): p is string => !!p);
-  const active = new Map((await prisma.lead.findMany({ where: { phone: { in: phones } }, select: { id: true, phone: true } })).map((l) => [l.phone, l.id]));
+  const here = await prisma.lead.findMany({ where: { phone: { in: phones } }, select: { id: true, phone: true, ownerId: true, owner: { select: { name: true } } } });
+  const active = new Map(here.map((l) => [l.phone, l.id]));
+  const ownerHere = new Map(here.map((l) => [l.id, l.owner ? { id: l.ownerId!, name: l.owner.name } : null]));
+  const repUsers = new Set(b.reps.map((id) => matchUser(b.users.find((u) => u.id === id)?.name ?? "", users)).filter(Boolean));
   const archived = new Map<string, string>();
   for (const r of await prisma.archiveRecord.findMany({ where: { kind: "lead", phone: { in: phones } }, orderBy: { at: "asc" }, select: { id: true, phone: true } })) if (r.phone) archived.set(r.phone, r.id);
 
@@ -315,6 +336,10 @@ export async function makePlan(b: Bundle): Promise<Plan> {
     const where: Where = !c.phone ? "nophone" : leadId ? "active" : archiveId ? "archive" : "new";
     const keys = [...c.tasks.map((t) => ids.task(t.id)), ...c.notes.map((n) => ids.note(n.id)), ...c.meetings.map((m) => ids.meeting(m.id))];
     const first = [...tasks.map((t) => t.due), ...meetings.map((m) => m.start), c.next].filter((x): x is string => !!x).sort()[0] ?? null;
+    const ownerName = b.users.find((u) => u.id === ownerOf(c, b))?.name ?? c.ownerName;
+    const to = matchUser(ownerName, users);
+    const now = leadId ? ownerHere.get(leadId) : null;
+    const moveFrom = now && to && now.id !== to && (isNew(c, b) || !repUsers.has(now.id)) ? now.name : null;
     return {
       id: c.id,
       name: c.name,
@@ -322,7 +347,9 @@ export async function makePlan(b: Bundle): Promise<Plan> {
       where,
       leadId,
       archiveId,
-      owner: b.users.find((u) => u.id === ownerOf(c, b))?.name ?? c.ownerName,
+      owner: ownerName,
+      isNew: isNew(c, b),
+      moveFrom,
       tasks: tasks.length,
       meetings: meetings.length,
       history: c.notes.length + histTasks.length + histMeetings.length,
@@ -376,7 +403,10 @@ export async function makePlan(b: Bundle): Promise<Plan> {
       history: clients.reduce((n, c) => n + c.history, 0),
       copied: clients.reduce((n, c) => n + c.copied, 0),
       loose: b.loose,
+      newLeads: clients.filter((c) => c.isNew).length,
+      moves: clients.filter((c) => c.moveFrom).length,
     },
+    newSince: b.newSince ?? null,
     fresh: {
       tasks: clients.reduce((n, c) => n + c.fresh.tasks, 0),
       meetings: clients.reduce((n, c) => n + c.fresh.meetings, 0),
@@ -635,7 +665,8 @@ async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: st
       const last = [...c.notes.map((n) => fbTime(n.created)), ...c.tasks.map((t) => fbTime(t.created))].filter((d): d is Date => !!d && d.getTime() <= Date.now()).sort((a, z) => z.getTime() - a.getTime())[0];
       const data: Prisma.LeadUpdateInput = {};
       // the client is the rep's, as any lead of theirs: unless it is already with one of the reps being copied
-      if (owner && (!lead.ownerId || !repUsers.has(lead.ownerId)) && lead.ownerId !== owner) {
+      // a client new in Fireberry goes to its owner there, whoever has it here
+      if (owner && (!lead.ownerId || !repUsers.has(lead.ownerId) || isNew(c, b)) && lead.ownerId !== owner) {
         data.owner = { connect: { id: owner } };
         await tx.leadAssignment.create({ data: { leadId, userId: owner, at: new Date(), byId: by.id } });
       }

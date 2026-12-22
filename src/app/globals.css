@@ -1094,6 +1094,21 @@ a.cev,a.mev{text-decoration:none}
 .cal-legend b{font-weight:600}
 .cal-legend small{opacity:.8;font-family:var(--num)}
 .cal-legend li.cal-legend-how{border:0;background:none;color:var(--ink-3)}
+/* today and tomorrow: has the client confirmed coming? a green tag and a solid frame, or a red tag and a striped, dashed one */
+.cev .cf-tag,.mev .cf-tag{display:inline-flex;align-items:center;gap:3px;margin-inline-end:4px;vertical-align:-3px;padding:0 6px;border-radius:999px;font-size:11px;font-style:normal;font-weight:700;line-height:17px;white-space:nowrap}
+.mev .cf-tag{padding:0 3px;margin-inline-end:3px;vertical-align:-2px}
+.cf-tag svg{width:12px;height:12px;flex:none}
+.cev .cf-tag:not(:has(svg + *)){padding:0 3px}
+.cf-tag.yes{background:#15803D;color:#fff}
+.cf-tag.no{background:#DC2626;color:#fff}
+.cev.cf-yes,.mev.cf-yes{box-shadow:inset 0 0 0 2px #15803D}
+.cev.cf-no,.mev.cf-no{box-shadow:inset 0 0 0 2px #DC2626;background-image:repeating-linear-gradient(135deg,rgba(220,38,38,.10) 0 6px,transparent 6px 12px)}
+.cal-confirm{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.cal-confirm a{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font-size:var(--fs-1);text-decoration:none}
+.cal-confirm a:hover{border-color:var(--blue)}
+.cal-confirm b{font-weight:700}
+.cal-confirm .y{color:#15803D;font-weight:700}
+.cal-confirm .n{color:#DC2626;font-weight:700}
 .mviews .view:not(.on){border-color:transparent}
 @media (max-width:760px){
   .mstates{grid-template-columns:repeat(2,minmax(0,1fr))}

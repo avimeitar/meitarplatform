@@ -54,14 +54,15 @@ export async function forgetFireberryTokenAction(): Promise<ActionResult> {
 }
 
 /** Reads from Fireberry what is ahead for these reps, and shows what will happen. Nothing is written but the check itself. */
-export async function checkFireberryAction(reps: string[]): Promise<ActionResult<Plan>> {
+export async function checkFireberryAction(reps: string[], newDays = 0): Promise<ActionResult<Plan>> {
   return run(async () => {
     await requireActionUser(PERM);
     const list = [...new Set((Array.isArray(reps) ? reps : []).map(String))];
     if (!list.length) throw new ActionError("צריך לבחור לפחות נציג אחד");
     if (list.length > 20) throw new ActionError("אפשר לבחור עד 20 נציגים");
     const fb = await client();
-    const bundle = await collect(fb, list).catch(fbError);
+    const days = Math.max(0, Math.min(90, Math.floor(Number(newDays) || 0)));
+    const bundle = await collect(fb, list, new Date(), 14, days).catch(fbError);
     await saveBundle(bundle);
     return { data: await makePlan(bundle) };
   });
