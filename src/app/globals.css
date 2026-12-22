@@ -1082,6 +1082,18 @@ dl.kv.fix-summary{margin:0}
 .cev.m-noshow,.mev.m-noshow{background:#FDECEF;border-color:var(--red);color:#5C0F20}
 .cev.m-resched,.mev.m-resched{background:#FFF4DB;border-color:var(--amber);color:#4A3000}
 a.cev,a.mev{text-decoration:none}
+/* by person: the fill is whoever meets the client, the stripe whoever booked it; the status is a mark */
+.cev.pc,.mev.pc{background:var(--pc-bg);border-color:var(--pc-bd);border-inline-start-width:5px;color:var(--pc-ink)}
+.cev.pc.m-set.ok{background:var(--pc-bg)}
+.cev.pc:is(.m-held,.m-noshow),.mev.pc:is(.m-held,.m-noshow){opacity:.62}
+.cev.pc.m-cancel,.mev.pc.m-cancel{opacity:.45;text-decoration:line-through}
+.cev.pc.stale{outline:2px dashed var(--amber);outline-offset:-2px}
+.cal-legend{display:flex;flex-wrap:wrap;gap:6px 8px;margin:0 0 10px;padding:0;list-style:none}
+.cal-legend li{display:flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border:1px solid var(--line-soft);border-radius:999px;background:var(--pc-bg,var(--surface));color:var(--pc-ink,var(--ink-2));font-size:var(--fs-1)}
+.cal-legend i{width:10px;height:10px;border-radius:50%;background:var(--pc-bd,#8E99AB)}
+.cal-legend b{font-weight:600}
+.cal-legend small{opacity:.8;font-family:var(--num)}
+.cal-legend li.cal-legend-how{border:0;background:none;color:var(--ink-3)}
 .mviews .view:not(.on){border-color:transparent}
 @media (max-width:760px){
   .mstates{grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -7,6 +7,7 @@ import { MeetingStatePill } from "@/components/crm/MeetingState";
 import { useDrawer } from "@/components/ui/Overlays";
 import { MS, type MeetingStatus } from "@/lib/crm/constants";
 import { dayFull, fT, iso, pad, wall, WD } from "@/lib/crm/dates";
+import { PERSON_COLORS } from "@/lib/crm/personColors";
 import { formatPhone } from "@/lib/phone";
 
 export type CalMeeting = {
@@ -27,6 +28,9 @@ export type CalMeeting = {
   note: string;
   canEdit: boolean;
   phoneRaw: string;
+  /** the colour of whoever meets the client, and of whoever booked it (-1: none) */
+  tone: number;
+  stripe: number;
 };
 
 export type CalendarProps = {
@@ -42,7 +46,24 @@ export type CalendarProps = {
   /** a day of the whole team: one column per person */
   byPerson: boolean;
   dayHref: Record<string, string>;
+  /** colour each meeting by its person instead of its status */
+  byColor?: boolean;
 };
+
+/** a meeting's colours, by its person: fill, text, and the stripe of whoever booked it */
+function personStyle(m: CalMeeting): React.CSSProperties | undefined {
+  const c = PERSON_COLORS[m.tone];
+  if (!c) return undefined;
+  const s = PERSON_COLORS[m.stripe] ?? c;
+  return { ["--pc-bg" as string]: c.bg, ["--pc-ink" as string]: c.ink, ["--pc-bd" as string]: s.bd };
+}
+/** class names: by status, or by person with the status as a mark */
+function evClass(base: string, m: CalMeeting, byColor: boolean | undefined, now: number | null) {
+  const st = MS[m.status as MeetingStatus]?.c ?? "";
+  const ok = m.confirmed && m.status === "set" ? " ok" : "";
+  const late = now !== null && stale(m, now) ? " stale" : "";
+  return base + " " + st + ok + late + (byColor && m.tone >= 0 ? " pc" : "");
+}
 
 /** pixels per hour: a day has room for more detail in each meeting */
 const hourPx = (mode: CalendarProps["mode"]) => (mode === "day" ? 76 : 56);
@@ -160,6 +181,7 @@ function TimeGrid({
   dayHref,
   byPerson,
   empty,
+  byColor,
 }: CalendarProps & {
   columns: { key: string; title: string; sub: string; day: string; list: CalMeeting[] }[];
   now: number | null;
@@ -255,8 +277,9 @@ function TimeGrid({
                 <button
                   key={m.id}
                   type="button"
-                  className={"cev " + (MS[m.status as MeetingStatus]?.c ?? "") + (m.confirmed && m.status === "set" ? " ok" : "") + (now !== null && stale(m, now) ? " stale" : "")}
+                  className={evClass("cev", m, byColor, now)}
                   style={{
+                    ...(byColor ? personStyle(m) : {}),
                     top: Math.max(0, top),
                     height: LENGTH * PX - 3,
                     insetInlineStart: `calc(${lane} * (100% - 6px) / ${lanes} + 3px)`,
@@ -285,7 +308,7 @@ function TimeGrid({
   );
 }
 
-function MonthGrid({ days, month, todayKey, byDay, open, dayHref }: CalendarProps & { byDay: Map<string, CalMeeting[]>; open: (m: CalMeeting) => void }) {
+function MonthGrid({ days, month, todayKey, byDay, open, dayHref, byColor }: CalendarProps & { byDay: Map<string, CalMeeting[]>; open: (m: CalMeeting) => void }) {
   return (
     <div className="cal-wrap">
       <div className="cal-month">
@@ -306,7 +329,7 @@ function MonthGrid({ days, month, todayKey, byDay, open, dayHref }: CalendarProp
               </Link>
               <div className="mlist">
                 {list.slice(0, 3).map((m) => (
-                  <button key={m.id} type="button" className={"mev " + (MS[m.status as MeetingStatus]?.c ?? "")} title={describe(m)} aria-label={describe(m)} onClick={() => open(m)}>
+                  <button key={m.id} type="button" className={evClass("mev", m, byColor, null)} style={byColor ? personStyle(m) : undefined} title={describe(m)} aria-label={describe(m)} onClick={() => open(m)}>
                     <span className="ev-t">{fT(new Date(m.startAt))}</span> {m.name}
                   </button>
                 ))}
