@@ -24,6 +24,8 @@ export function FireberryScreen({ hasToken, users }: { hasToken: boolean; users:
   const [input, setInput] = useState("");
   const [fbUsers, setFbUsers] = useState<FbUser[] | null>(null);
   const [reps, setReps] = useState<string[]>([]);
+  const [withNew, setWithNew] = useState(true);
+  const [newDays, setNewDays] = useState(14);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [map, setMap] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
@@ -76,7 +78,7 @@ export function FireberryScreen({ hasToken, users }: { hasToken: boolean; users:
     setError("");
     setDone(null);
     setPlan(null);
-    const r = await checkFireberryAction(reps).catch(() => null);
+    const r = await checkFireberryAction(reps, withNew ? newDays : 0).catch(() => null);
     setBusy("");
     if (!r) return setError(FAILED);
     if (!r.ok || !r.data) return setError(r.ok ? "משהו השתבש" : r.error);
@@ -99,7 +101,7 @@ export function FireberryScreen({ hasToken, users }: { hasToken: boolean; users:
 
   const toggle = (id: string) => setReps((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
   const missing = plan ? plan.reps.filter((r) => !map[r.name]) : [];
-  const nothing = !!plan && plan.totals.archive + plan.totals.new + plan.fresh.tasks + plan.fresh.meetings + plan.fresh.history === 0;
+  const nothing = !!plan && plan.totals.archive + plan.totals.new + plan.totals.moves + plan.fresh.tasks + plan.fresh.meetings + plan.fresh.history === 0;
   const shown = plan ? (all ? plan.clients : plan.clients.slice(0, 15)) : [];
 
   return (
@@ -152,6 +154,20 @@ export function FireberryScreen({ hasToken, users }: { hasToken: boolean; users:
                 ))}
             </div>
           )}
+          <label className="chip-check" style={{ marginTop: 12 }}>
+            <input type="checkbox" checked={withNew} onChange={(e) => setWithNew(e.target.checked)} /> וגם לידים חדשים שנפתחו בפיירברי ב-
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={newDays}
+              disabled={!withNew}
+              onChange={(e) => setNewDays(Math.max(1, Math.min(90, Number(e.target.value) || 1)))}
+              style={{ width: 56, margin: "0 4px" }}
+              aria-label="כמה ימים אחורה"
+            />
+            הימים האחרונים, כל אחד לנציג שלו שם
+          </label>
           <p className="muted" style={{ marginTop: 10 }}>
             נכנסות משימות פתוחות שהתאריך שלהן מלפני שבועיים והלאה (משימה שאיחרה בכמה ימים היא עדיין עבודה שמחכה), ופגישות מהיום והלאה שהנציג קבע או שהוא הסוכן בהן. משימות פתוחות בלי תאריך נכנסות כהיסטוריה.
           </p>
@@ -221,6 +237,16 @@ export function FireberryScreen({ hasToken, users }: { hasToken: boolean; users:
                 <li>
                   כרטיס חדש: <b>{plan.totals.new}</b>
                 </li>
+                {plan.totals.newLeads > 0 && (
+                  <li>
+                    מתוכם לידים חדשים מפיירברי: <b>{plan.totals.newLeads}</b>
+                  </li>
+                )}
+                {plan.totals.moves > 0 && (
+                  <li>
+                    עוברים לנציג אחר כאן, לפי פיירברי: <b>{plan.totals.moves}</b>
+                  </li>
+                )}
                 {plan.totals.nophone > 0 && (
                   <li>
                     בלי טלפון (ידולגו): <b>{plan.totals.nophone}</b>
@@ -281,12 +307,15 @@ export function FireberryScreen({ hasToken, users }: { hasToken: boolean; users:
                 {shown.map((c) => (
                   <tr key={c.id}>
                     <td>{c.leadId ? <Link className="link" href={`/leads/${c.leadId}`}>{c.name}</Link> : c.name}</td>
-                    <td>{c.owner}</td>
+                    <td>{c.moveFrom ? `${c.moveFrom} ← ${c.owner}` : c.owner}</td>
                     <td>{when(c.first)}</td>
                     <td>{c.tasks}</td>
                     <td>{c.meetings}</td>
                     <td>{c.history}</td>
-                    <td>{c.where === "active" && !c.fresh.tasks && !c.fresh.meetings && !c.fresh.history ? "כבר הועתק" : WHERE[c.where]}</td>
+                    <td>
+                      {c.where === "active" && !c.fresh.tasks && !c.fresh.meetings && !c.fresh.history && !c.moveFrom ? "כבר הועתק" : c.where === "active" && c.moveFrom ? "עובר נציג" : WHERE[c.where]}
+                      {c.isNew ? " · ליד חדש" : ""}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -302,7 +331,7 @@ export function FireberryScreen({ hasToken, users }: { hasToken: boolean; users:
             <p>
               {nothing
                 ? "הכול כבר הועתק. אין מה להוסיף עכשיו."
-                : `ייכנסו ${plan.fresh.tasks} משימות, ${plan.fresh.meetings} פגישות ו-${plan.fresh.history} רשומות היסטוריה, ל-${plan.totals.clients - plan.totals.nophone} לקוחות. ללקוחות לא יוצאות הודעות. הכול נרשם ביומן הפעולות.`}
+                : `ייכנסו ${plan.fresh.tasks} משימות, ${plan.fresh.meetings} פגישות ו-${plan.fresh.history} רשומות היסטוריה, ל-${plan.totals.clients - plan.totals.nophone} לקוחות${plan.totals.moves ? `, ו-${plan.totals.moves} לקוחות יעברו לנציג שלהם בפיירברי` : ""}. ללקוחות לא יוצאות הודעות. הכול נרשם ביומן הפעולות.`}
             </p>
             <div className="row-end">
               <button type="button" className="btn primary" disabled={!!busy || missing.length > 0 || nothing} onClick={go}>

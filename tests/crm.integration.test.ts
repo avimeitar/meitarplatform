@@ -913,4 +913,38 @@ d("copying from Fireberry on a real database", () => {
     expect(again).toMatchObject({ restored: 0, created: 0, tasks: 0, meetings: 0, history: 0 });
     expect((await fbf.makePlan(b)).fresh).toEqual({ tasks: 0, meetings: 0, history: 0 });
   });
+
+  it("Fireberry copy: a lead new in Fireberry goes to its rep there, even when someone else has it here", async () => {
+    const fbf = await import("@/lib/fireberryFuture");
+    const repId = "aaaaaaaa-0000-4000-8000-000000000001";
+    const other = await prisma.user.create({ data: { id: "u-fb-other", name: "מישהי אחרת", email: "fb-other@users.meitar.invalid", roleId: (await prisma.user.findUniqueOrThrow({ where: { id: by.id } })).roleId } });
+    // came in through the new system too, and the round went to someone else
+    const twice = await prisma.lead.create({ data: { name: "ליד כפול", phone: "+972500000911", source: "פייסבוק", ownerId: other.id } });
+    const g = (n: number) => `${n}`.repeat(8) + "-1111-1111-1111-111111111111";
+    const client = (id: string, phone: string, name: string) => ({ id, name, phone, rawPhone: phone, email: "", status: "חדש", source: "ספק ב", owner: repId, ownerName: "סוכנת פיירברי", created: "2026-12-20T10:00:00", next: null, notes: [], tasks: [], meetings: [] });
+    const b: import("@/lib/fireberryFuture").Bundle = {
+      at: new Date().toISOString(),
+      reps: [repId],
+      since: "2026-12-01",
+      users: [{ id: repId, name: "סוכנת פיירברי", active: true }],
+      futureTasks: [],
+      futureMeetings: [],
+      loose: 0,
+      newLeads: [g(1), g(2)],
+      newSince: "2026-12-08",
+      clients: [client(g(1), twice.phone, "ליד כפול"), client(g(2), "+972500000912", "ליד חדש לגמרי")],
+    };
+    const plan = await fbf.makePlan(b);
+    expect(plan.totals).toMatchObject({ newLeads: 2, moves: 1 });
+    expect(plan.clients.find((c) => c.name === "ליד כפול")).toMatchObject({ isNew: true, moveFrom: "מישהי אחרת", owner: "סוכנת פיירברי" });
+    const map = Object.fromEntries(plan.people.map((p) => [p.name, p.userId]));
+    const r = await fbf.applyBundle(b, map, by);
+    expect(r).toMatchObject({ clients: 2, created: 1, failed: [] });
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: twice.id } })).ownerId).toBe(by.id);
+    expect(await prisma.leadAssignment.count({ where: { leadId: twice.id, userId: by.id } })).toBe(1);
+    const fresh = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000912" } });
+    expect(fresh).toMatchObject({ ownerId: by.id, status: "new" });
+    // nothing more the second time
+    expect((await fbf.makePlan(b)).totals.moves).toBe(0);
+  });
 });
