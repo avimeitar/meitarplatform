@@ -59,6 +59,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "lead.export": "ייצוא לקוחות",
   "lead.import": "ייבוא לקוחות מקובץ",
   "meeting.import": "ייבוא פגישות מקובץ",
+  "fireberry.token": "חיבור לפיירברי (טוקן)",
+  "fireberry.copy": "העתקת משימות ופגישות מפיירברי",
   "hours.device_added": "הגדרת חתימה בטלפון לשעות עבודה",
   "hours.device_removed": "הסרת טלפון מחתימת שעות העבודה",
   "hours.corrected": "תיקון שעות עבודה",

@@ -25,7 +25,7 @@ async function readText(f: File): Promise<string> {
   }
 }
 
-export function ImportScreen({ projects, users }: { projects: Ref[]; users: Person[] }) {
+export function ImportScreen({ projects, users, fireberry }: { projects: Ref[]; users: Person[]; fireberry?: boolean }) {
   const toast = useToast();
   const [files, setFiles] = useState<string[]>([]);
   const [names, setNames] = useState("");
@@ -80,6 +80,12 @@ export function ImportScreen({ projects, users }: { projects: Ref[]; users: Pers
           <h1>ייבוא מפיירברי</h1>
           <p className="sub">מייצאים מפיירברי קובץ CSV של לקוחות או של פגישות, ומעלים אותו כאן. אפשר לבחור כמה קבצים יחד. לפני הייבוא רואים מה ייכנס.</p>
         </div>
+        {fireberry && (
+          <Link className="btn light" href="/import/fireberry">
+            <Icon name="zap" />
+            העתקת משימות ופגישות ישר מפיירברי
+          </Link>
+        )}
       </div>
       <div className="panel">
         <label className="upload">

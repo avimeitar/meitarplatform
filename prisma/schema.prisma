@@ -259,6 +259,8 @@ model Activity {
   userId    String?
   user      User?    @relation("ActivityUser", fields: [userId], references: [id])
   createdAt DateTime @default(now())
+  /// copied from another system (Fireberry): the same record is never copied twice
+  externalId String? @unique
 
   @@index([leadId, createdAt])
   @@index([userId, createdAt])
@@ -312,6 +314,8 @@ model Task {
   /// when the reminder for the due time went out to the person's phone
   remindedAt  DateTime?
   createdById String?
+  /// copied from another system (Fireberry): the same task is never copied twice
+  externalId  String?   @unique
   createdAt   DateTime  @default(now())
 
   @@index([userId, done, dueAt])
