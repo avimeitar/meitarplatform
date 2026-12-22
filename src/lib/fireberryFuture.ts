@@ -298,7 +298,7 @@ export async function makePlan(b: Bundle): Promise<Plan> {
   const archived = new Map<string, string>();
   for (const r of await prisma.archiveRecord.findMany({ where: { kind: "lead", phone: { in: phones } }, orderBy: { at: "asc" }, select: { id: true, phone: true } })) if (r.phone) archived.set(r.phone, r.id);
 
-  const allIds = b.clients.flatMap((c) => [...c.tasks.map((t) => ids.task(t.id)), ...c.notes.map((n) => ids.note(n.id))]);
+  const allIds = b.clients.flatMap((c) => [...c.tasks.map((t) => ids.task(t.id)), ...c.notes.map((n) => ids.note(n.id)), ...c.meetings.map((m) => ids.meeting(m.id))]);
   const meetIds = b.clients.flatMap((c) => c.meetings.map((m) => ids.meeting(m.id)));
   const done = new Set<string>();
   for (let i = 0; i < allIds.length; i += 1000) {
@@ -417,6 +417,7 @@ async function restoreFromArchive(tx: Tx, recordId: string, owner: string | null
       consent: d.consent === true,
       createdAt: r.at,
       lastActivityAt: date(d.lastActivityAt) ?? r.at,
+      ...(owner ? { assignments: { create: { userId: owner, at: new Date() } } } : {}),
     },
   });
   const acts = list(d.activities);
@@ -495,13 +496,16 @@ async function restoreFromArchive(tx: Tx, recordId: string, owner: string | null
   return lead.id;
 }
 
+/** Who wrote it in Fireberry, under the history line. */
+const fbBy = (name: string | null | undefined) => (name ? `פיירברי · ${name}` : "פיירברי");
+
 function taskTitle(t: FbTask): string {
   const text = [t.subject, t.description].filter(Boolean).join(" · ");
   return (text || "משימה מפיירברי").slice(0, 500);
 }
 
 /** Copies one client and everything it has. One transaction: all of it, or nothing. */
-async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: string | null, fbName?: string | null) => string | null, by: Ref, users: Ref[], projects: Ref[], defaultHost: string | null) {
+async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: string | null, fbName?: string | null) => string | null, by: Ref, users: Ref[], projects: Ref[], defaultHost: string | null, repUsers: Set<string>) {
   const { tasks, meetings, histTasks, histMeetings } = itemsOf(c, b);
   const owner = who(ownerOf(c, b), c.ownerName);
   const stats = { restored: 0, created: 0, tasks: 0, meetings: 0, history: 0 };
@@ -550,20 +554,33 @@ async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: st
 
       // history: notes, earlier tasks, meetings that were. With no user: the rep's name is in the text, so they don't count as today's work.
       const acts: Prisma.ActivityCreateManyInput[] = [
-        ...c.notes.map((n) => ({ leadId: leadId!, kind: "note", text: n.text.slice(0, 4000), auto: `מפיירברי${n.by ? ` · ${n.by}` : ""}`, createdAt: fbTime(n.created) ?? new Date(), externalId: ids.note(n.id) })),
+        ...c.notes.map((n) => ({ leadId: leadId!, kind: "note", text: n.text.slice(0, 4000), auto: fbBy(n.by), createdAt: fbTime(n.created) ?? new Date(), externalId: ids.note(n.id) })),
         ...histTasks.map((t) => ({
           leadId: leadId!,
           kind: "task",
           text: `משימה: ${taskTitle(t)}` + (t.due ? ` (ל-${t.due.slice(8, 10)}.${t.due.slice(5, 7)}.${t.due.slice(0, 4)})` : "") + (t.done ? " · בוצעה" : " · נשארה פתוחה בפיירברי"),
-          auto: `מפיירברי${t.ownerName ? ` · ${t.ownerName}` : ""}`,
+          auto: fbBy(t.ownerName),
           createdAt: fbTime(t.created) ?? new Date(),
           externalId: ids.task(t.id),
         })),
       ];
       if (acts.length) stats.history += (await tx.activity.createMany({ data: acts, skipDuplicates: true })).count;
 
-      // meetings: the ones ahead and the ones that were. A meeting already here (from the meetings file) is linked, not doubled.
-      for (const m of [...meetings, ...histMeetings]) {
+      // meetings that were (or were cancelled) are history lines on the card: as meetings they would wait to be marked "what happened"
+      const pastMeets: Prisma.ActivityCreateManyInput[] = histMeetings
+        .filter((m) => fbTime(m.start))
+        .map((m) => ({
+          leadId: leadId!,
+          kind: "meeting",
+          text: `פגישה ${m.start.slice(8, 10)}.${m.start.slice(5, 7)}.${m.start.slice(0, 4)} ${m.start.slice(11, 16)}` + (m.subject ? ` · ${m.subject}` : "") + (m.statusName ? ` · ${m.statusName}` : "") + (m.description ? `\n${m.description}` : ""),
+          auto: fbBy(m.ownerName),
+          createdAt: fbTime(m.start)!,
+          externalId: ids.meeting(m.id),
+        }));
+      if (pastMeets.length) stats.history += (await tx.activity.createMany({ data: pastMeets, skipDuplicates: true })).count;
+
+      // the meetings ahead. A meeting already here (from the meetings file, or booked here) is linked, not doubled.
+      for (const m of meetings) {
         const start = fbTime(m.start);
         if (!start) continue;
         const key = ids.meeting(m.id);
@@ -572,11 +589,10 @@ async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: st
           where: { startAt: { gte: new Date(start.getTime() - 60_000), lte: new Date(start.getTime() + 60_000) }, OR: [{ leadId }, { leadId: null, clientName: m.clientName }] },
           select: { id: true, leadId: true },
         });
-        const ahead = meetings.includes(m);
         const st = meetStatus(m.status);
         const setBy = who(m.owner, m.ownerName);
         // a meeting ahead with no agent in Fireberry gets the default host, as a meeting booked here does
-        const host = (m.agent ? who(m.agent, m.agentName) : null) ?? (ahead && st.status === "set" ? defaultHost : null);
+        const host = (m.agent ? who(m.agent, m.agentName) : null) ?? (st.status === "set" ? defaultHost : null);
         if (same) {
           if (!same.leadId) await tx.meeting.update({ where: { id: same.id }, data: { leadId } });
           continue;
@@ -600,8 +616,7 @@ async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: st
             createdAt: fbTime(m.created) ?? start,
           },
         });
-        if (ahead) stats.meetings++;
-        else stats.history++;
+        stats.meetings++;
       }
 
       // the tasks ahead, each for its rep
@@ -619,22 +634,16 @@ async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: st
       const next = [...tasks.map((t) => fbTime(t.due)), fbTime(c.next)].filter((d): d is Date => !!d).sort((a, z) => a.getTime() - z.getTime())[0] ?? null;
       const last = [...c.notes.map((n) => fbTime(n.created)), ...c.tasks.map((t) => fbTime(t.created))].filter((d): d is Date => !!d && d.getTime() <= Date.now()).sort((a, z) => z.getTime() - a.getTime())[0];
       const data: Prisma.LeadUpdateInput = {};
-      if (!lead.ownerId && owner) data.owner = { connect: { id: owner } };
+      // the client is the rep's, as any lead of theirs: unless it is already with one of the reps being copied
+      if (owner && (!lead.ownerId || !repUsers.has(lead.ownerId)) && lead.ownerId !== owner) {
+        data.owner = { connect: { id: owner } };
+        await tx.leadAssignment.create({ data: { leadId, userId: owner, at: new Date(), byId: by.id } });
+      }
       const fromMeeting = meetings.map((m) => guessMeetingProject(`${m.subject} ${c.source}`, projects)).find(Boolean);
       if (!lead.projectId && fromMeeting) data.project = { connect: { id: fromMeeting } };
       if (next && (!lead.nextAt || lead.nextAt.getTime() < Date.now() || next < lead.nextAt)) data.nextAt = next;
       if (last && last > lead.lastActivityAt) data.lastActivityAt = last;
       if (Object.keys(data).length) await tx.lead.update({ where: { id: leadId }, data });
-      if (stats.tasks + stats.meetings + stats.history + stats.restored + stats.created)
-        await tx.activity.create({
-          data: {
-            leadId,
-            kind: "system",
-            text: stats.restored ? "הוחזר מהארכיון והועתק מפיירברי" : stats.created ? "נפתח מהעתקה מפיירברי" : "נוסף מפיירברי",
-            auto: [stats.tasks && `${stats.tasks} משימות`, stats.meetings && `${stats.meetings} פגישות`, stats.history && `${stats.history} רשומות היסטוריה`].filter(Boolean).join(", ") || null,
-            userId: by.id,
-          },
-        });
     },
     { timeout: 120_000, maxWait: 30_000 },
   );
@@ -654,6 +663,7 @@ export async function applyBundle(b: Bundle, map: Record<string, string>, by: Re
     return id && valid.has(id) ? id : null;
   };
   const defaultHost = await defaultMeetingHost();
+  const repUsers = new Set(b.reps.map((id) => who(id)).filter((x): x is string => !!x));
   const out: Result = { clients: 0, restored: 0, created: 0, tasks: 0, meetings: 0, history: 0, skipped: 0, failed: [] };
   for (const c of b.clients) {
     const cp = plan.clients.find((x) => x.id === c.id)!;
@@ -662,7 +672,7 @@ export async function applyBundle(b: Bundle, map: Record<string, string>, by: Re
       continue;
     }
     try {
-      const st = await copyClient(c, cp, b, who, by, users, projects, defaultHost);
+      const st = await copyClient(c, cp, b, who, by, users, projects, defaultHost, repUsers);
       out.clients++;
       out.restored += st.restored;
       out.created += st.created;

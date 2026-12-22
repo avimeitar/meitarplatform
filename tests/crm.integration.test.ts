@@ -867,7 +867,9 @@ d("copying from Fireberry on a real database", () => {
         client(g(12), "+972500000902", "בארכיון", { tasks: [task(g(2), g(12), "2099-01-06T10:00:00")] }),
         client(g(13), "+972500000903", "חדש", {
           tasks: [task(g(3), g(13), "2099-01-07T10:00:00"), task(g(6), g(13), "2026-11-01T10:00:00", true)],
-          meetings: [{ id: g(7), clientId: g(13), clientName: "חדש", owner: repId, ownerName: "סוכנת פיירברי", agent: hostFb, agentName: "דרור פיירברי", start: "2099-01-08T16:00:00", end: null, status: 5, statusName: "אושר למחר", place: "", subject: "מטרו", description: "", created: "2026-12-01T10:00:00" }],
+          meetings: [{ id: g(7), clientId: g(13), clientName: "חדש", owner: repId, ownerName: "סוכנת פיירברי", agent: hostFb, agentName: "דרור פיירברי", start: "2099-01-08T16:00:00", end: null, status: 5, statusName: "אושר למחר", place: "", subject: "מטרו", description: "", created: "2026-12-01T10:00:00" },
+            { id: g(8), clientId: g(13), clientName: "חדש", owner: repId, ownerName: "סוכנת פיירברי", agent: null, agentName: null, start: "2026-11-20T10:00:00", end: null, status: 3, statusName: "תואמה", place: "", subject: "ישנה", description: "", created: "2026-11-10T10:00:00" },
+          ],
         }),
         client(g(14), "", "בלי טלפון", { phone: null }),
       ],
@@ -885,7 +887,12 @@ d("copying from Fireberry on a real database", () => {
     // the tasks ahead are the rep's; the rest is history, with no user so it doesn't count as today's work
     expect(await prisma.task.count({ where: { externalId: { startsWith: "fbt:" }, userId: by.id } })).toBe(3);
     const hist = await prisma.activity.findMany({ where: { externalId: { not: null } }, select: { userId: true, kind: true } });
-    expect(hist.length).toBe(3);
+    expect(hist.length).toBe(4);
+    // a meeting that was is a line in the history, not a meeting waiting to be marked
+    expect(hist.filter((a) => a.kind === "meeting")).toHaveLength(1);
+    expect(await prisma.meeting.count({ where: { startAt: { lt: new Date() }, lead: { phone: "+972500000903" } } })).toBe(0);
+    // no extra notice on the cards: they look like any lead
+    expect(await prisma.activity.count({ where: { kind: "system" } })).toBe(0);
     expect(hist.every((a) => a.userId === null)).toBe(true);
     // out of the archive, with what it had there, and no longer in the archive
     const back = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000902" }, include: { activities: true, inquiries: true } });
