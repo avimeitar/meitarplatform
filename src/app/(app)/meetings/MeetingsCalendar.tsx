@@ -28,7 +28,7 @@ export type CalMeeting = {
   note: string;
   canEdit: boolean;
   phoneRaw: string;
-  /** the colour of whoever meets the client, and of whoever booked it (-1: none) */
+  /** the colour of whoever booked it, and of the stripe (the same; -1: none) */
   tone: number;
   stripe: number;
 };
@@ -321,7 +321,7 @@ function TimeGrid({
                     {m.name}
                   </b>
                   <span>{[m.projectName || m.subject, mode === "day" || lanes === 1 ? m.place : ""].filter(Boolean).join(" · ")}</span>
-                  {(mode === "day" && !byPerson) || lanes === 1 ? <span className="ev-p">{m.person}</span> : null}
+                  {(mode === "day" && !byPerson) || lanes === 1 ? <span className="ev-p">{m.setByName ?? m.person}</span> : null}
                 </button>
               ))}
               {c.day === todayKey && nowTop !== null && <div className="cal-now" style={{ top: nowTop }} aria-hidden="true" />}

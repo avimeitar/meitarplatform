@@ -109,24 +109,21 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
     note: m.note ?? "",
     canEdit: canEditMeeting(u, m),
     phoneRaw: m.lead?.phone ?? "",
-    // the fill is whoever meets the client; the stripe is whoever booked it
-    tone: tone(m.host?.id ?? m.setBy?.id),
+    // the colour is whoever booked it (the host is mostly the same person for every meeting)
+    tone: tone(m.setBy?.id ?? m.host?.id),
     stripe: tone(m.setBy?.id ?? m.host?.id),
   }));
 
-  // the legend: everyone on the calendar in this range, by how many meetings they hold or booked
-  const legend = new Map<string, { name: string; tone: number; holds: number; booked: number }>();
+  // the legend: whoever booked the meetings in this range, most first
+  const legend = new Map<string, { name: string; tone: number; booked: number }>();
   for (const m of rows) {
-    const add = (id: string | undefined, name: string | undefined, k: "holds" | "booked") => {
-      if (!id || !name) return;
-      const e = legend.get(id) ?? { name, tone: tone(id), holds: 0, booked: 0 };
-      e[k]++;
-      legend.set(id, e);
-    };
-    add(m.host?.id ?? m.setBy?.id, m.host?.name ?? m.setBy?.name, "holds");
-    if (m.setBy && m.setBy.id !== m.host?.id) add(m.setBy.id, m.setBy.name, "booked");
+    const p = m.setBy ?? m.host;
+    if (!p) continue;
+    const e = legend.get(p.id) ?? { name: p.name, tone: tone(p.id), booked: 0 };
+    e.booked++;
+    legend.set(p.id, e);
   }
-  const legendRows = [...legend.values()].sort((a, z) => z.holds - a.holds || z.booked - a.booked || a.name.localeCompare(z.name, "he"));
+  const legendRows = [...legend.values()].sort((a, z) => z.booked - a.booked || a.name.localeCompare(z.name, "he"));
 
   // the days shown: a week without Saturday unless something is on it; a month as whole weeks
   let days: string[] = [];
@@ -208,7 +205,7 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
         )}
         <div className="seg" role="group" aria-label="צבע לפי">
           <Link className={byStatus ? "" : "on"} href={`/calendar?${new URLSearchParams({ ...keep, mode, date: iso(anchor), color: "person" })}`}>
-            צבע לפי איש צוות
+            צבע לפי מי שקבע
           </Link>
           <Link className={byStatus ? "on" : ""} href={`/calendar?${new URLSearchParams({ ...keep, mode, date: iso(anchor), color: "status" })}`}>
             לפי סטטוס
@@ -243,11 +240,11 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
               <li key={p.name} style={c ? ({ ["--pc-bg" as string]: c.bg, ["--pc-bd" as string]: c.bd, ["--pc-ink" as string]: c.ink }) : undefined}>
                 <i aria-hidden="true" />
                 <b>{p.name}</b>
-                <small>{[p.holds && (p.holds === 1 ? "פגישה אחת" : `${p.holds} פגישות`), p.booked && `קבע/ה ${p.booked}`].filter(Boolean).join(" · ")}</small>
+                <small>{p.booked === 1 ? "פגישה אחת" : `${p.booked} פגישות`}</small>
               </li>
             );
           })}
-          <li className="cal-legend-how">הצבע: מי שנפגש עם הלקוח. הפס בצד: מי שקבע. היום ומחר: מסגרת ירוקה = אישר/ה הגעה, אדומה ומפוספסת = עוד לא.</li>
+          <li className="cal-legend-how">הצבע: מי שקבע את הפגישה. היום ומחר: מסגרת ירוקה = אישר/ה הגעה, אדומה ומפוספסת = עוד לא.</li>
         </ul>
       )}
       <MeetingsCalendar

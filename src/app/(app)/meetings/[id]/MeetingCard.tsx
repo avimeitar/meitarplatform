@@ -258,7 +258,7 @@ function Description({ id, note, canEdit }: { id: string; note: string; canEdit:
           <label className="sr" htmlFor="mc-note">
             תיאור הפגישה
           </label>
-          <textarea id="mc-note" value={text} maxLength={2000} placeholder="על מה הפגישה, מה להכין, מה חשוב לדעת" onChange={(e) => setText(e.target.value)} />
+          <textarea id="mc-note" value={text} maxLength={8000} placeholder="על מה הפגישה, מה להכין, מה חשוב לדעת" onChange={(e) => setText(e.target.value)} />
           <div className="row-end">
             <button
               type="button"
