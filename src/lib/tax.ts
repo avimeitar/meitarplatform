@@ -86,6 +86,30 @@ function adDetails(body: Body): Record<keyof typeof AD_FIELDS, string | null> {
   return { adset: pick(AD_FIELDS.adset), ad: pick(AD_FIELDS.ad), form: pick(AD_FIELDS.form), platform: pick(AD_FIELDS.platform) };
 }
 
+/** When the row says the lead came in (the sheet's date column): a real time, not ahead, within the last two years. */
+export function rowTime(body: Body, now = new Date()): Date | undefined {
+  for (const [k, v] of Object.entries(body)) {
+    if (!/^(created_time|created_at|created|date|time|timestamp|submitted_at|תאריך|תאריך_יצירה|נוצר|שעה)$/i.test(normKey(k))) continue;
+    if (typeof v !== "string" && typeof v !== "number") continue;
+    const t = parseTime(String(v).trim());
+    if (t && t.getTime() <= now.getTime() + 3600_000 && t.getTime() > now.getTime() - 730 * 86_400_000) return t;
+  }
+  return undefined;
+}
+
+/** ISO from Facebook and the script, or a sheet's "23/12/2026 14:05" (day first, as in Israel). */
+function parseTime(v: string): Date | null {
+  const il = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?:[ ,T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(v);
+  if (il) {
+    const y = il[3].length === 2 ? 2000 + Number(il[3]) : Number(il[3]);
+    const d = new Date(y, Number(il[2]) - 1, Number(il[1]), Number(il[4] ?? 0), Number(il[5] ?? 0), Number(il[6] ?? 0));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
+  const d = new Date(v.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export type TakeResult = { ok: true; id: string; created: boolean; warnings: string[] } | { ok: false; error: string };
 
 /** One lead from Make (or a row of the sheet): new, or the same person again, by phone. */

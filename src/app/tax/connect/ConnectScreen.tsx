@@ -4,6 +4,7 @@ import { useState } from "react";
 import { importTaxCsvAction, newTaxKeyAction, setTaxOwnersAction } from "@/app/actions/tax";
 import { useToast } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
+import { sheetScript } from "./sheetScript";
 
 export function ConnectScreen({ url, admins, me }: { url: string | null; base: string; admins: { id: string; name: string; on: boolean }[]; me: string }) {
   const runner = useRunner();
@@ -12,9 +13,18 @@ export function ConnectScreen({ url, admins, me }: { url: string | null; base: s
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState<{ created: number; again: number; failed: number; reasons: string[] } | null>(null);
   const [owners, setOwners] = useState(admins.filter((a) => a.on).map((a) => a.id));
+  const [tab, setTab] = useState("");
+  async function copy(text: string, what: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`${what} הועתק`);
+    } catch {
+      toast("לא הצלחנו להעתיק. מסמנים את הטקסט ומעתיקים ידנית (Ctrl+C)", { error: true });
+    }
+  }
 
   async function make() {
-    if (link && !confirm("ליצור כתובת חדשה? הכתובת הנוכחית תפסיק לעבוד, וצריך יהיה לעדכן אותה ב-Make.")) return;
+    if (link && !confirm("ליצור כתובת חדשה? הכתובת הנוכחית תפסיק לעבוד, וצריך יהיה להדביק שוב את הסקריפט בגיליון (או לעדכן ב-Make).")) return;
     setBusy("key");
     const r = await runner(newTaxKeyAction());
     setBusy("");
@@ -41,7 +51,7 @@ export function ConnectScreen({ url, admins, me }: { url: string | null; base: s
       <div className="tx-grid tx-2">
         <div>
           <div className="tx-card">
-            <h2>1. כתובת הקליטה ל-Make</h2>
+            <h2>1. כתובת הקליטה</h2>
             {link ? (
               <>
                 <code className="tx-code">{link}</code>
@@ -49,14 +59,7 @@ export function ConnectScreen({ url, admins, me }: { url: string | null; base: s
                   <button
                     type="button"
                     className="tx-btn em"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(link);
-                        toast("הכתובת הועתקה");
-                      } catch {
-                        toast("לא הצלחנו להעתיק. מסמנים את הכתובת ומעתיקים ידנית (Ctrl+C)", { error: true });
-                      }
-                    }}
+                    onClick={() => copy(link, "הכתובת")}
                   >
                     להעתיק את הכתובת
                   </button>
@@ -78,8 +81,46 @@ export function ConnectScreen({ url, admins, me }: { url: string | null; base: s
             )}
           </div>
 
+          <div className="tx-card" style={{ borderColor: "#2A5A43" }}>
+            <h2>2. לחבר את הגיליון (Google Sheets)</h2>
+            {link ? (
+              <>
+                <p className="tx-muted">סקריפט קטן בתוך הגיליון שולח לכאן כל שורה חדשה, כל 5 דקות. הגיליון נשאר פרטי, ו-Make ממשיך למלא אותו כרגיל.</p>
+                <label className="tx-f" style={{ margin: "10px 0" }}>
+                  שם הלשונית עם הלידים (ריק = הלשונית הראשונה)
+                  <input value={tab} onChange={(e) => setTab(e.target.value)} placeholder="למשל: Sheet1" />
+                </label>
+                <ol className="tx-steps">
+                  <li>
+                    פותחים את הגיליון ← בתפריט למעלה <b>Extensions ← Apps Script</b> (בעברית: <b>תוספים ← Apps Script</b>).
+                  </li>
+                  <li>
+                    מוחקים את מה שכתוב שם, ומדביקים את הסקריפט:{" "}
+                    <button type="button" className="tx-btn sm em" onClick={() => copy(sheetScript(link, tab.trim()), "הסקריפט")}>
+                      להעתיק את הסקריפט
+                    </button>
+                  </li>
+                  <li>
+                    שומרים (סמל הדיסקט). למעלה, ליד <b>Run</b>, בוחרים <b>setup</b> ולוחצים <b>Run</b>.
+                  </li>
+                  <li>
+                    גוגל מבקש אישור: <b>Review permissions</b> ← בוחרים את החשבון ← <b>Advanced ← Go to … (unsafe)</b> ← <b>Allow</b>. זה הסקריפט שלך, בחשבון שלך.
+                  </li>
+                  <li>זהו. כל הלידים שכבר בגיליון נכנסים עכשיו, ומכאן כל ליד חדש מגיע תוך 5 דקות.</li>
+                </ol>
+                <details style={{ marginTop: 8 }}>
+                  <summary className="tx-muted">לראות את הסקריפט</summary>
+                  <pre className="tx-code" style={{ whiteSpace: "pre-wrap", maxHeight: 260, overflow: "auto" }}>{sheetScript(link, tab.trim())}</pre>
+                </details>
+              </>
+            ) : (
+              <p className="tx-muted">קודם יוצרים כתובת קליטה (למעלה), והסקריפט יופיע כאן.</p>
+            )}
+          </div>
+
           <div className="tx-card">
-            <h2>2. להוסיף אותה בתרחיש של Make</h2>
+            <h2>או: דרך Make</h2>
+            <p className="tx-muted">רק אם מעדיפים ש-Make ישלח ישר, בלי הגיליון.</p>
             <ol className="tx-steps">
               <li>
                 פותחים ב-Make את התרחיש שמעביר את הלידים מפייסבוק ל-Google Sheets.
@@ -101,9 +142,9 @@ export function ConnectScreen({ url, admins, me }: { url: string | null; base: s
 
         <div>
           <div className="tx-card">
-            <h2>3. להביא את מה שכבר בגיליון</h2>
+            <h2>או: לייבא קובץ פעם אחת</h2>
             <p className="tx-muted">
-              ב-Google Sheets: קובץ ← הורדה ← CSV. ואז בוחרים את הקובץ כאן. השורה הראשונה צריכה להיות שמות העמודות (שם, טלפון, קמפיין…). מי שכבר נמצא כאן לא נכנס פעמיים.
+              לא צריך אם חיברתם את הגיליון: הסקריפט מביא גם את מה שכבר בו. אחרת: ב-Google Sheets, קובץ ← הורדה ← CSV, ובוחרים את הקובץ כאן. השורה הראשונה צריכה להיות שמות העמודות (שם, טלפון, קמפיין…). מי שכבר נמצא כאן לא נכנס פעמיים.
             </p>
             <label className="tx-btn em" style={{ marginTop: 8 }}>
               {busy === "csv" ? "מייבאים…" : "לבחור קובץ CSV"}

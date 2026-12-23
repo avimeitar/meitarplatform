@@ -984,6 +984,21 @@ d("tax refunds on a real database", () => {
     expect(r.byStatus.refunded).toBe(1);
   });
 
+  it("a row of the sheet keeps the time it came in, in the sheet's ways of writing it", async () => {
+    const tax = await import("@/lib/tax");
+    const now = new Date(2026, 11, 23, 12, 0);
+    expect(tax.rowTime({ created_time: "2026-12-01T10:00:00+0200" }, now)?.toISOString()).toBe("2026-12-01T08:00:00.000Z");
+    expect(tax.rowTime({ "תאריך": "21/12/2026 14:05" }, now)?.getHours()).toBe(14);
+    expect(tax.rowTime({ "תאריך": "21/12/2026 14:05" }, now)?.getDate()).toBe(21);
+    expect(tax.rowTime({ Date: "2030-01-01" }, now)).toBeUndefined();
+    expect(tax.rowTime({ name: "2026-12-01" }, now)).toBeUndefined();
+    const r = await tax.takeTaxLead({ "שם מלא": "רחל גיליון", "טלפון": "054-999-1111", "קמפיין": "פנסיונרים", "תאריך": "20/12/2026 09:30" }, { at: tax.rowTime({ "תאריך": "20/12/2026 09:30" }, now), by: "Google Sheets" });
+    expect(r).toMatchObject({ ok: true, created: true });
+    const l = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972549991111" } });
+    expect(l).toMatchObject({ name: "רחל גיליון", campaign: "פנסיונרים" });
+    expect(l.createdAt.getDate()).toBe(20);
+  });
+
   it("only system administrators, and once it is someone's, only theirs", async () => {
     const tax = await import("@/lib/tax");
     const { ALL_PERMISSIONS } = await import("@/lib/permissions");
