@@ -10,7 +10,7 @@ import { getLists } from "@/lib/lists";
 import { LATER, laterDate, laterLabel, type LaterKey } from "@/lib/crm/dates";
 import * as crm from "@/lib/crm/service";
 import { prisma } from "@/lib/db";
-import { normalizePhone } from "@/lib/phone";
+import { formatPhone, normalizePhone } from "@/lib/phone";
 import { leadScope } from "@/lib/crm/views";
 import { stopFlow } from "@/lib/flows";
 import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
@@ -304,6 +304,7 @@ export async function assignLeadAction(leadId: string, ownerId: string | null): 
 
 const updateSchema = z.object({
   name: z.string().trim().min(2, "השם קצר מדי").max(120).optional(),
+  phone: z.string().trim().max(30).optional(),
   email: z.string().trim().max(200).optional(),
   projectId: z.string().optional(),
   source: z.string().trim().max(60).optional(),
@@ -316,7 +317,17 @@ export async function updateLeadAction(leadId: string, patch: z.input<typeof upd
     const lead = await leadFor(u, leadId);
     const p = updateSchema.parse(patch);
     const data: Record<string, unknown> = {};
-    if (p.name !== undefined) data.name = p.name;
+    if (p.name !== undefined) data.name = p.name.replace(/\s+/g, " ");
+    // a new number: valid, and not someone else's (the phone is how the same client is recognised when they come in again)
+    if (p.phone !== undefined) {
+      const phone = normalizePhone(p.phone);
+      if (!phone) throw new ActionError("מספר הטלפון לא נראה תקין", "phone");
+      if (phone !== lead.phone) {
+        const other = await prisma.lead.findUnique({ where: { phone }, select: { name: true } });
+        if (other) throw new ActionError(`המספר הזה כבר שייך ללקוח אחר במערכת: ${other.name}`, "phone");
+        data.phone = phone;
+      }
+    }
     if (p.email !== undefined) {
       if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) throw new ActionError("האימייל לא נראה תקין", "email");
       data.email = p.email || null;
@@ -330,9 +341,15 @@ export async function updateLeadAction(leadId: string, patch: z.input<typeof upd
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(p.nextAt);
       data.nextAt = m ? new Date(+m[1], +m[2] - 1, +m[3], 10, 0) : null;
     }
+    if (!Object.keys(data).length) return { message: "לא היה מה לשנות" };
     const { undoId } = await withUndo(u.id, "עדכון פרטי לקוח", async (tx, rec) => {
       await rec.before("lead", lead.id, Object.keys(data));
       await tx.lead.update({ where: { id: lead.id }, data });
+      // the card's history says who changed the name or the number, and from what
+      const said: string[] = [];
+      if (data.name && data.name !== lead.name) said.push(`השם שונה מ״${lead.name}״ ל״${data.name}״`);
+      if (data.phone) said.push(`הטלפון שונה מ-${formatPhone(lead.phone)} ל-${formatPhone(data.phone as string)}`);
+      if (said.length) await crm.addActivity(tx, rec, lead.id, { kind: "status", text: said.join(". "), userId: u.id });
     });
     refresh();
     return { message: "הפרטים נשמרו", undoId };
