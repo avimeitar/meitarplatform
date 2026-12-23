@@ -33,6 +33,9 @@ import { fakeIncoming } from "@/lib/whatsapp/inbound";
 import { addReadyTemplates, deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
 import { READY_NO_ANSWER } from "@/lib/whatsapp/ready";
 import { clearOptOut, setConsent, setOptOut } from "@/lib/whatsapp/optout";
+import { addChatAsLead, removeAutoLeads } from "@/lib/whatsapp/unassigned";
+import { sendToUser } from "@/lib/push";
+import { withUndo } from "@/lib/undo";
 import { cleanRules, saveRules } from "@/lib/whatsapp/rules";
 
 const by = (u: CurrentUser) => ({ id: u.id, name: u.name });
@@ -41,7 +44,45 @@ const refresh = () => revalidatePath("/", "layout");
 
 // ---------------------------------------------------------------- conversations
 
-/** A conversation this person may see and answer: one of a client they see. */
+/**
+ * A conversation with a number that isn't a client becomes a client: a card with the name from WhatsApp, the phone and
+ * the source "וואטסאפ", assigned by the rules for new clients, with the conversation so far on its timeline. A number
+ * that meanwhile became a client is linked to that card.
+ */
+export async function addChatLeadAction(chatId: string): Promise<ActionResult<{ leadId: string }>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.add_lead");
+    const cid = await visibleChat(u, chatId);
+    const { result, undoId } = await withUndo(u.id, "הוספת שיחה מוואטסאפ כליד", (tx, rec) => addChatAsLead(tx, rec, cid, by(u)));
+    // asked to be removed while not yet a client: no marketing messages now either
+    if (result.optOut) await setOptOut(result.leadId, "word", null).catch(() => {});
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.add_lead", targetType: "lead", targetId: result.leadId, targetName: result.name, ip: await requestIp() });
+    // the client manager hears about it, unless they added it themselves
+    if (result.ownerId && result.ownerId !== u.id)
+      await sendToUser(result.ownerId, { title: "לקוח חדש מוואטסאפ", body: `${result.name} שויך אליך`, url: `/whatsapp?c=${cid}`, tag: `wa-${cid}` }).catch(() => {});
+    refresh();
+    const message = !result.created
+      ? `המספר כבר קיים כלקוח ${result.name}. השיחה קושרה לכרטיס`
+      : `${result.name} נוסף כלקוח` + (result.ownerName ? (result.ownerId === u.id ? " אצלך" : ` ושויך ל${result.ownerName}`) : "");
+    return { message, undoId, data: { leadId: result.leadId } };
+  });
+}
+
+/** Removes cards WhatsApp opened by itself, chosen on the settings screen. Their conversations stay, under "לא משויכים". */
+export async function removeAutoLeadsAction(ids: string[]): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("leads.delete");
+    const list = z.array(id).min(1, "צריך לבחור לפחות כרטיס אחד").max(300).parse(ids);
+    const gone = await removeAutoLeads(list);
+    if (!gone.length) throw new ActionError("הכרטיסים שנבחרו כבר לא ברשימה");
+    const ip = await requestIp();
+    for (const g of gone) await audit({ actorId: u.id, actorName: u.name, action: "lead.delete", targetType: "lead", targetId: g.id, targetName: g.name, meta: { why: "נפתח אוטומטית מהודעה בוואטסאפ" } as never, ip });
+    refresh();
+    return { message: gone.length === 1 ? "כרטיס אחד הוסר. השיחה שלו נמצאת ב״לא משויכים״" : `${gone.length} כרטיסים הוסרו. השיחות שלהם נמצאות ב״לא משויכים״` };
+  });
+}
+
+/** A conversation this person may see and answer: one of a client they see, or with a number that isn't a client if they may. */
 async function visibleChat(u: CurrentUser, chatId: string): Promise<string> {
   const chat = await prisma.waChat.findFirst({ where: { AND: [{ id: id.parse(chatId) }, chatScope(u)] }, select: { id: true } });
   if (!chat) throw new ActionError("השיחה לא נמצאה");

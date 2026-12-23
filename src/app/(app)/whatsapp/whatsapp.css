@@ -44,6 +44,8 @@
 .wa-conv.unread .wa-who time{color:var(--wa);font-weight:600}
 .wa-un{flex:none;display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--wa);color:#fff;font-family:var(--num);font-size:12px;font-weight:600}
 .wa-new{flex:none;height:20px;padding:0 7px;border-radius:6px;background:var(--blue-50);color:var(--blue-ink);font-size:12px;font-weight:600;line-height:20px}
+/* a conversation with a number that isn't a client ("לא משויכים") */
+.wa-unlinked{flex:none;height:20px;padding:0 7px;border-radius:6px;background:#EDF1F7;color:var(--ink-2);font-size:12px;font-weight:600;line-height:20px;white-space:nowrap}
 
 .wa-chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:#F6F7FA}
 .wa-chat-head{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--surface)}

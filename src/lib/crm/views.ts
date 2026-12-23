@@ -19,8 +19,13 @@ export function leadScope(u: CurrentUser): Prisma.LeadWhereInput {
 }
 
 /** Conversations on the business WhatsApp number that a person sees: those of the clients they see. */
+/**
+ * The conversations a person sees: their own clients' (or every client's), and conversations with numbers that aren't
+ * clients ("לא משויכים") only with that permission.
+ */
 export function chatScope(u: CurrentUser): Prisma.WaChatWhereInput {
-  return can(u, "leads.view_all") ? {} : { lead: { ownerId: u.id } };
+  const clients: Prisma.WaChatWhereInput = can(u, "leads.view_all") ? { leadId: { not: null } } : { lead: { ownerId: u.id } };
+  return can(u, "whatsapp.unassigned") ? { OR: [clients, { leadId: null }] } : clients;
 }
 
 /** Open tasks, plus ones finished in the last few minutes so the list doesn't jump after a tap. */

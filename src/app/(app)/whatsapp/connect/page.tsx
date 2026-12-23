@@ -14,6 +14,10 @@ import { GAP_DAYS, getRules, OPT_OUT_WORDS } from "@/lib/whatsapp/rules";
 import { WaHead } from "../WaHead";
 import { fmt } from "../ui";
 import { ConnButtons, FakeIncoming, RulesForm, SetupValues } from "./ConnTools";
+import { AutoLeads } from "./AutoLeads";
+import { autoMadeLeads } from "@/lib/whatsapp/unassigned";
+import { formatPhone } from "@/lib/phone";
+import { fD, fT } from "@/lib/crm/dates";
 
 export const metadata = { title: "הגדרות וואטסאפ" };
 
@@ -47,6 +51,8 @@ function noteText(n: DeliveryNote): string {
 const QUALITY: Record<string, [string, string]> = { GREEN: ["גבוהה", "ok"], YELLOW: ["בינונית", "wait"], RED: ["נמוכה", "bad"] };
 const WHO: [Permission, string][] = [
   ["whatsapp.chat", "לקרוא ולענות בשיחות"],
+  ["whatsapp.unassigned", "לראות שיחות ממספרים שאינם לקוחות"],
+  ["whatsapp.add_lead", "להוסיף שיחה כזו כליד"],
   ["whatsapp.send", "לשלוח דיוורים לכמה לקוחות יחד"],
   ["whatsapp.templates", "לערוך תבניות"],
 ];
@@ -60,7 +66,7 @@ export default async function WhatsAppConnectPage() {
   const stored = await phoneState();
   // the first time the number is connected, ask Meta about it at once; after that, "בדיקת החיבור" asks again
   const phone = cfg && !stored.at ? await refreshPhone(cfg) : stored;
-  const [hook, rules, roles, tpl, ownerId, logRow, accountRow, lastIn, badRow] = await Promise.all([
+  const [hook, rules, roles, tpl, ownerId, logRow, accountRow, lastIn, badRow, autoLeads] = await Promise.all([
     prisma.setting.findUnique({ where: { key: HOOK_KEY } }),
     getRules(),
     prisma.role.findMany({ orderBy: { name: "asc" }, select: { name: true, locked: true, permissions: true, key: true } }),
@@ -70,6 +76,7 @@ export default async function WhatsAppConnectPage() {
     prisma.setting.findUnique({ where: { key: ACCOUNT_KEY } }),
     prisma.waMessage.findFirst({ where: { direction: "in" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
     prisma.setting.findUnique({ where: { key: BAD_SIG_KEY } }),
+    can(u, "leads.delete") ? autoMadeLeads() : [],
   ]);
   // deliveries turned away for a signature that didn't match, in the last week
   const bad = badRow?.value as { count?: number; at?: string } | undefined;
@@ -234,9 +241,9 @@ export default async function WhatsAppConnectPage() {
         </div>
 
         <div className="panel">
-          <h2>לקוח חדש שכותב לוואטסאפ</h2>
+          <h2>הודעה ממספר שאינו לקוח</h2>
           <p className="conn-p">
-            נפתח לו כרטיס לקוח עם מקור ״וואטסאפ״ והשם שמופיע אצלו בוואטסאפ, והוא משויך למי שמקבל לקוחות חדשים (כרגע: {owner?.name ?? "חלוקה אוטומטית בין הסוכנים"}
+            נשמרת כשיחה במסך וואטסאפ, תחת ״לא משויכים״, בלי כרטיס לקוח, בלי שיוך ובלי התראה. מי שרשאי לוחץ בשיחה ״הוספה כליד״: נפתח כרטיס לקוח עם השם מוואטסאפ ומקור ״וואטסאפ״, השיחה וההודעות הקודמות עוברות אליו, והוא משויך למי שמקבל לקוחות חדשים (כרגע: {owner?.name ?? "חלוקה אוטומטית בין הסוכנים"}
             {settings && (
               <>
                 , אפשר לשנות ב
@@ -245,9 +252,21 @@ export default async function WhatsAppConnectPage() {
                 </Link>
               </>
             )}
-            ). מנהל הלקוח מקבל התראה על כל הודעה חדשה, והשיחה נשמרת בכרטיס הלקוח.
+            ). הודעה מלקוח קיים נכנסת לכרטיס שלו, ומנהל הלקוח מקבל התראה עליה.
           </p>
         </div>
+
+        {autoLeads.length > 0 && (
+          <div className="panel conn-wide">
+            <h2>כרטיסים שנפתחו אוטומטית מהודעות בוואטסאפ</h2>
+            <p className="muted bc-small">
+              עד עכשיו כל הודעה ממספר לא מוכר פתחה כרטיס לקוח. אלה הכרטיסים שנפתחו כך. כרטיס שמסירים חוזר להיות שיחה תחת ״לא משויכים״. שום דבר לא מוסר בלי בחירה ואישור.
+            </p>
+            <AutoLeads
+              rows={autoLeads.map((l) => ({ id: l.id, name: l.name, phone: formatPhone(l.phone), created: `${fD(l.createdAt)} ${fT(l.createdAt)}`, ownerName: l.ownerName, work: l.work }))}
+            />
+          </div>
+        )}
 
         <div className="panel">
           <h2>מי רשאי</h2>
@@ -319,7 +338,7 @@ export default async function WhatsAppConnectPage() {
         {cfg?.fake && can(u, "whatsapp.chat") && (
           <div className="panel conn-wide">
             <h2>מצב בדיקה: הודעה נכנסת</h2>
-            <p className="muted bc-small">הודעה כאילו לקוח שלח אותה למספר העסקי, כדי לנסות את מסך השיחות. מספר שאינו במערכת נפתח כלקוח חדש.</p>
+            <p className="muted bc-small">הודעה כאילו לקוח שלח אותה למספר העסקי, כדי לנסות את מסך השיחות. מספר שאינו במערכת נשמר כשיחה תחת ״לא משויכים״.</p>
             <FakeIncoming />
           </div>
         )}

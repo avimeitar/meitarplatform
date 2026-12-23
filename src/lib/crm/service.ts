@@ -211,6 +211,8 @@ export async function createOrMergeLead(
     },
   });
   rec.created("lead", lead.id);
+  // a conversation this number already had on the business WhatsApp, waiting under "לא משויכים", joins the new card
+  await tx.waChat.updateMany({ where: { phone: input.phone, leadId: null }, data: { leadId: lead.id } });
   if (ownerId) await recordAssignment(tx, rec, lead.id, ownerId, by?.id ?? null);
   await addActivity(tx, rec, lead.id, {
     kind: "in",

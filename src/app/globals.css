@@ -1430,3 +1430,9 @@ a.cev,a.mev{text-decoration:none}
 .wa-hooklog li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:8px 10px;border:1px solid var(--line-soft);border-radius:10px;font-size:var(--fs-1)}
 .wa-hooklog li > span:first-child{min-width:90px}
 .wa-hooklog small{flex-basis:100%}
+/* the cards WhatsApp opened by itself, on the WhatsApp settings screen */
+.auto-leads-wrap{overflow-x:auto}
+.auto-leads td.warn-txt{color:#B54708}
+.confirm-box{margin-top:12px;padding:12px 14px;border:1px solid #F3C1BD;border-radius:10px;background:#FEF3F2;font-size:var(--fs-1)}
+.confirm-box p{margin:0}
+.confirm-box .row-end{margin-top:10px}

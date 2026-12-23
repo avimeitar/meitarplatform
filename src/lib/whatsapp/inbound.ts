@@ -2,10 +2,8 @@
 // failed), the clients' messages, and Meta's answers about templates. Meta may send a delivery more than once;
 // nothing here is done twice.
 import { prisma } from "@/lib/db";
-import { normalizePhone, formatPhone } from "@/lib/phone";
+import { normalizePhone } from "@/lib/phone";
 import { sendToUser } from "@/lib/push";
-import { Recorder } from "@/lib/undo";
-import * as crm from "@/lib/crm/service";
 import { stopFlow } from "@/lib/flows";
 import { takeAct } from "./acts";
 import { apiSendText } from "./api";
@@ -113,7 +111,7 @@ type Echo = {
 /**
  * A message someone sent from the WhatsApp Business app on the phone (the number works in the app and in the system
  * together). It joins the conversation as sent from the app, and counts as the client's last activity. A number that
- * is not a client gets a conversation of its own, listed only once it has a client.
+ * is not a client gets a conversation of its own, under "לא משויכים", and no client card.
  */
 async function takeEcho(e: Echo): Promise<void> {
   if (!e?.id) return;
@@ -144,7 +142,7 @@ async function takeEcho(e: Echo): Promise<void> {
     throw err;
   }
   // someone answered from the phone: the conversation no longer waits for a reply in the system
-  await prisma.waChat.update({ where: { id: chat.id }, data: { lastAt: chat.lastAt > at ? chat.lastAt : at, preview: previewOf(r.kind, r.text), unread: 0, ...(lead ? { listed: true } : {}) } });
+  await prisma.waChat.update({ where: { id: chat.id }, data: { lastAt: chat.lastAt > at ? chat.lastAt : at, preview: previewOf(r.kind, r.text), unread: 0, listed: true } });
   if (lead) {
     await waActivity(lead.id, { direction: "out", text: r.text || previewOf(r.kind, ""), auto: "נשלח מאפליקציית וואטסאפ בטלפון", touch: true });
     // someone is talking with the client: the automatic messages stop
@@ -152,27 +150,19 @@ async function takeEcho(e: Echo): Promise<void> {
   }
 }
 
-/** The client of a phone number; a new number becomes a new client from the source "וואטסאפ". */
-async function leadFor(phone: string, name: string | null): Promise<{ id: string; ownerId: string | null; name: string }> {
-  const found = await prisma.lead.findUnique({ where: { phone }, select: { id: true, ownerId: true, name: true } });
-  if (found) return found;
-  const made = await prisma.$transaction(async (tx) => {
-    const rec = new Recorder(tx);
-    return crm.createOrMergeLead(tx, rec, { name: name?.trim() || formatPhone(phone), phone, source: "וואטסאפ", owner: "default" }, null);
-  });
-  const lead = await prisma.lead.findUniqueOrThrow({ where: { id: made.leadId }, select: { id: true, ownerId: true, name: true } });
-  return lead;
-}
-
-/** One message from a client. */
+/**
+ * One message to the business number. From a client it goes into the client's conversation and card. A number that
+ * isn't a client stays a conversation of its own, under "לא משויכים": no client card, no client manager and no alert,
+ * until someone adds it as a client.
+ */
 async function takeMessage(m: InMessage, profileName: string | null): Promise<void> {
   if (!m?.id || !m.from) return;
   if (await prisma.waMessage.findUnique({ where: { waId: m.id }, select: { id: true } })) return;
   const phone = normalizePhone(`+${m.from.replace(/\D/g, "")}`) ?? `+${m.from.replace(/\D/g, "")}`;
   const at = m.timestamp && /^\d+$/.test(m.timestamp) ? new Date(Number(m.timestamp) * 1000) : new Date();
   const r = readMessage(m);
-  const lead = await leadFor(phone, profileName);
-  const chat = await chatFor(phone, lead.id);
+  const lead = await prisma.lead.findUnique({ where: { phone }, select: { id: true, ownerId: true, name: true } });
+  const chat = await chatFor(phone, lead?.id ?? null);
   try {
     await prisma.waMessage.create({
       data: { chatId: chat.id, direction: "in", waId: m.id, kind: r.kind, text: r.text, replyTo: m.context?.id ?? (m.type === "reaction" ? (m.reaction?.message_id ?? null) : null), mediaId: r.mediaId ?? null, mediaType: r.mediaType ?? null, mediaName: r.mediaName ?? null, status: "RECEIVED", createdAt: at },
@@ -195,6 +185,9 @@ async function takeMessage(m: InMessage, profileName: string | null): Promise<vo
       ...(profileName ? { profileName } : {}),
     },
   });
+
+  // not a client: kept in the conversation, nothing else
+  if (!lead) return;
 
   // an answer to a broadcast
   const rcp = m.context?.id
