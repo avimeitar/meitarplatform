@@ -33,7 +33,7 @@ import { fakeIncoming } from "@/lib/whatsapp/inbound";
 import { addReadyTemplates, deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
 import { READY_NO_ANSWER } from "@/lib/whatsapp/ready";
 import { clearOptOut, setConsent, setOptOut } from "@/lib/whatsapp/optout";
-import { addChatAsLead, removeAutoLeads } from "@/lib/whatsapp/unassigned";
+import { addChatAsLead, deleteUnassignedChats, removeAutoLeads, setUnknownMode } from "@/lib/whatsapp/unassigned";
 import { sendToUser } from "@/lib/push";
 import { withUndo } from "@/lib/undo";
 import { cleanRules, saveRules } from "@/lib/whatsapp/rules";
@@ -68,17 +68,58 @@ export async function addChatLeadAction(chatId: string): Promise<ActionResult<{ 
   });
 }
 
-/** Removes cards WhatsApp opened by itself, chosen on the settings screen. Their conversations stay, under "לא משויכים". */
-export async function removeAutoLeadsAction(ids: string[]): Promise<ActionResult> {
+/** Removes cards WhatsApp opened by itself, chosen on the settings screen, with their conversations or keeping them under "לא משויכים". */
+export async function removeAutoLeadsAction(ids: string[], chats = true): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("leads.delete");
     const list = z.array(id).min(1, "צריך לבחור לפחות כרטיס אחד").max(300).parse(ids);
-    const gone = await removeAutoLeads(list);
+    const gone = await removeAutoLeads(list, { chats: !!chats });
     if (!gone.length) throw new ActionError("הכרטיסים שנבחרו כבר לא ברשימה");
     const ip = await requestIp();
-    for (const g of gone) await audit({ actorId: u.id, actorName: u.name, action: "lead.delete", targetType: "lead", targetId: g.id, targetName: g.name, meta: { why: "נפתח אוטומטית מהודעה בוואטסאפ" } as never, ip });
+    for (const g of gone)
+      await audit({ actorId: u.id, actorName: u.name, action: "lead.delete", targetType: "lead", targetId: g.id, targetName: g.name, meta: { why: "נפתח אוטומטית מהודעה בוואטסאפ", chats: !!chats } as never, ip });
     refresh();
-    return { message: gone.length === 1 ? "כרטיס אחד הוסר. השיחה שלו נמצאת ב״לא משויכים״" : `${gone.length} כרטיסים הוסרו. השיחות שלהם נמצאות ב״לא משויכים״` };
+    const n = gone.length === 1 ? "כרטיס אחד הוסר" : `${gone.length} כרטיסים הוסרו`;
+    return { message: chats ? `${n}, עם השיחות` : `${n}. השיחות נמצאות ב״לא משויכים״` };
+  });
+}
+
+/**
+ * Deletes a conversation with a number that isn't a client, with all its messages: a private conversation that reached
+ * the system. In WhatsApp on the phone it stays. A client's conversation can't be deleted here.
+ */
+export async function deleteChatAction(chatId: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.unassigned");
+    const cid = await visibleChat(u, chatId);
+    if (!(await deleteUnassignedChats([cid]))) throw new ActionError("אפשר למחוק רק שיחה ממספר שאינו לקוח");
+    // no number or name in the log: the conversation was a private one
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.delete_chat", ip: await requestIp() });
+    refresh();
+    return { message: "השיחה נמחקה מהמערכת" };
+  });
+}
+
+/** Deletes every conversation with a number that isn't a client, from the settings screen. */
+export async function deleteAllUnassignedAction(): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("settings.manage");
+    const n = await deleteUnassignedChats();
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.delete_chats", meta: { count: n } as never, ip: await requestIp() });
+    refresh();
+    return { message: n ? (n === 1 ? "שיחה אחת נמחקה מהמערכת" : `${n} שיחות נמחקו מהמערכת`) : "אין שיחות כאלה" };
+  });
+}
+
+/** Whether messages from numbers that aren't clients are saved (under "לא משויכים") or not saved at all. */
+export async function setUnknownModeAction(mode: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("settings.manage");
+    const m = mode === "keep" ? "keep" : "drop";
+    await setUnknownMode(m);
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.unknown_numbers", meta: { mode: m } as never, ip: await requestIp() });
+    refresh();
+    return { message: m === "keep" ? "הודעות ממספרים שאינם לקוחות יישמרו תחת ״לא משויכים״" : "הודעות ממספרים שאינם לקוחות לא יישמרו במערכת" };
   });
 }
 

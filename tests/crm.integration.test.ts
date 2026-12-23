@@ -718,7 +718,10 @@ d("CRM rules on a real database", () => {
       entry: [{ changes: [{ field: "messages", value: { contacts: [{ wa_id: from, profile: { name: "רונית שמש" } }], messages: [{ from, timestamp: String(Math.floor(Date.now() / 1000)), ...m }] } }] }],
     });
 
-    // someone writes from a number the system doesn't know: only a conversation, under "לא משויכים". No client, no card
+    // with the settings keeping such messages: someone writes from a number the system doesn't know, and it stays only
+    // a conversation, under "לא משויכים". No client, no card
+    const { setUnknownMode } = await import("@/lib/whatsapp/unassigned");
+    await setUnknownMode("keep");
     const hello = delivery("972501119900", { id: "wamid.IN1", type: "text", text: { body: "שלום, אפשר פרטים?" } });
     expect(await inbound.takeDelivery(hello)).toBe(0);
     // Meta sent it twice: taken once
@@ -1367,6 +1370,8 @@ d("a number that works in the WhatsApp app too, and the log of deliveries, on a 
     ({ prisma } = await import("@/lib/db"));
     inbound = await import("@/lib/whatsapp/inbound");
     await prisma.$executeRawUnsafe('TRUNCATE "LeadFlow", "WaMessage", "WaChat", "Lead", "Activity", "Setting" CASCADE');
+    // these tests look at conversations with numbers that aren't clients, so the settings keep them
+    await (await import("@/lib/whatsapp/unassigned")).setUnknownMode("keep");
   });
   afterAll(() => {
     for (const k of ["WHATSAPP_FAKE", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_BUSINESS_ACCOUNT_ID"]) {
@@ -1474,7 +1479,33 @@ d("conversations with numbers that aren't clients (לא משויכים), on a re
     await prisma.user.upsert({ where: { id: "u-un" }, create: { id: "u-un", name: "שירה בן דוד", email: "u-un@users.meitar.invalid", roleId: role.id }, update: {} });
   });
 
-  it("a message from an unknown number stays a conversation, seen only by who may; a client's message goes to the card as before", async () => {
+  it("by default nothing from a number that isn't a client is saved: not its messages, not messages to it from the phone", async () => {
+    await prisma.setting.deleteMany({ where: { key: un.UNKNOWN_KEY } });
+    expect(await un.unknownMode()).toBe("drop");
+    const note = inbound.newNote();
+    await inbound.takeDelivery(msg("972501118090", "wamid.PV1", "אחי, מה קורה? הודעה פרטית", "קובי"), note);
+    expect(note.skipped).toEqual(["הודעה ממספר שאינו לקוח: לא נשמרה"]);
+    await inbound.takeDelivery({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "smb_message_echoes", value: { message_echoes: [{ from: "972534727008", to: "972501118090", id: "wamid.PV2", timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "סבבה, נדבר" } }] } }] }] });
+    expect(await prisma.waChat.count({ where: { phone: "+972501118090" } })).toBe(0);
+    expect(await prisma.waMessage.count({ where: { waId: { in: ["wamid.PV1", "wamid.PV2"] } } })).toBe(0);
+    // a client's message is saved as always
+    const client = await prisma.lead.create({ data: { name: "מיכל לוי", phone: "+972501118091", source: "פייסבוק" } });
+    await inbound.takeDelivery(msg("972501118091", "wamid.PV3", "שלום, אשמח לפרטים", "מיכל"));
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118091" } })).leadId).toBe(client.id);
+    // what was saved before can be deleted: only conversations with numbers that aren't clients
+    await un.setUnknownMode("keep");
+    await inbound.takeDelivery(msg("972501118092", "wamid.PV4", "הודעה פרטית נוספת", "דני"));
+    const priv = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118092" } });
+    expect(await un.deleteUnassignedChats([priv.id, (await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118091" } })).id])).toBe(1);
+    expect(await prisma.waChat.count({ where: { phone: "+972501118092" } })).toBe(0);
+    expect(await prisma.waMessage.count({ where: { waId: "wamid.PV4" } })).toBe(0);
+    expect(await prisma.waChat.count({ where: { phone: "+972501118091" } })).toBe(1);
+    await prisma.lead.delete({ where: { id: client.id } });
+    await prisma.waChat.deleteMany({ where: { phone: "+972501118091" } });
+  });
+
+  it("a message from an unknown number stays a conversation (when kept), seen only by who may; a client's message goes to the card as before", async () => {
+    await un.setUnknownMode("keep");
     await inbound.takeDelivery(msg("972501118001", "wamid.UN1", "שלום, מדברים מ-DNA Group"));
     expect(await prisma.lead.count({ where: { phone: "+972501118001" } })).toBe(0);
     const chat = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118001" } });
@@ -1550,8 +1581,8 @@ d("conversations with numbers that aren't clients (לא משויכים), on a re
     expect(list.map((l) => l.id)).toEqual([old.leadId]);
     expect(list[0]).toMatchObject({ name: "סוכנות נסיעות", phone: "+972501118010", work: ["פגישה"] });
 
-    // only what is on the list goes, whatever else is asked
-    const gone = await un.removeAutoLeads([old.leadId, byHand.leadId, "nonexistent-id"]);
+    // only what is on the list goes, whatever else is asked; here its conversation stays
+    const gone = await un.removeAutoLeads([old.leadId, byHand.leadId, "nonexistent-id"], { chats: false });
     expect(gone).toEqual([{ id: old.leadId, name: "סוכנות נסיעות" }]);
     expect(await prisma.lead.count({ where: { id: { in: [old.leadId, byHand.leadId] } } })).toBe(1);
     const back = await prisma.waChat.findUniqueOrThrow({ where: { id: oldChat.id } });
@@ -1559,5 +1590,13 @@ d("conversations with numbers that aren't clients (לא משויכים), on a re
     expect(await prisma.waMessage.count({ where: { chatId: oldChat.id } })).toBe(1);
     // its meeting stays in the meetings list, under the client's name
     expect(await prisma.meeting.findFirstOrThrow({ where: { clientName: "סוכנות נסיעות" } })).toMatchObject({ leadId: null, place: "במשרד" });
+
+    // removing with the conversation: the card and its messages are gone from the system
+    const again = await prisma.$transaction((tx) => crm.createOrMergeLead(tx, new undo.Recorder(tx), { name: "חבר פרטי", phone: "+972501118013", source: "וואטסאפ", owner: null }, null));
+    const againChat = await chatLib.chatFor("+972501118013", again.leadId);
+    await prisma.waMessage.create({ data: { chatId: againChat.id, direction: "in", kind: "text", text: "פרטי", status: "RECEIVED" } });
+    expect(await un.removeAutoLeads([again.leadId], { chats: true })).toEqual([{ id: again.leadId, name: "חבר פרטי" }]);
+    expect(await prisma.waChat.count({ where: { id: againChat.id } })).toBe(0);
+    expect(await prisma.waMessage.count({ where: { chatId: againChat.id } })).toBe(0);
   });
 });

@@ -62,8 +62,6 @@ export const BUILT_IN_ROLES: Record<BuiltInRoleKey, { name: string; description:
       "lists.manage",
       "whatsapp.chat",
       "whatsapp.templates",
-      "whatsapp.unassigned",
-      "whatsapp.add_lead",
     ],
   },
   agent: {
