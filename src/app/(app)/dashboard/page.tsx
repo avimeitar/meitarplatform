@@ -81,7 +81,7 @@ async function AgentHome() {
               {q.slice(0, 5).map((x) => (
                 <li key={x.leadId}>
                   <LeadLink id={x.leadId} name={x.name} sub={x.why} />
-                  <StatusPill status={x.status} sub={x.sub} />
+                  <StatusPill status={x.status} sub={x.sub} conf={x.conf} />
                 </li>
               ))}
             </ul>

@@ -1413,3 +1413,4 @@ a.cev,a.mev{text-decoration:none}
 .set-add .sel select{height:38px}
 .set-add:has(.sel){max-width:none;flex-wrap:wrap}
 .mstates-x{margin-top:8px}
+.mc-car{width:100%;max-width:200px;height:34px;padding:0 10px;border:1px solid var(--field-line);border-radius:8px;background:var(--surface);text-align:start}

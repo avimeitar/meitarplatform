@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { can, isManagement, type CurrentUser } from "@/lib/session";
 import { isLeadStatus, OPEN_STATUSES } from "./constants";
 import { extraId } from "./extraStatus";
+import { CONF_FILTER } from "./confirm";
 import { addDays, monthStart, sod, weekStart } from "./dates";
 import { leadScope } from "./views";
 import { isScoreLevel } from "./score";
@@ -228,12 +229,17 @@ export function leadFilters(sp: Params, manager: boolean, now = new Date()): Pri
   if (project) filters.push(project);
   // a source with a comma in its name still matches when it is chosen alone
   if (sp.source) filters.push({ source: { in: [...new Set([...many(sp.source), sp.source.trim()])] } });
-  const statuses = many(sp.status).filter(isLeadStatus);
-  // a status a manager added comes as "x:<id>"
-  const subs = many(sp.status).map(extraId).filter((x): x is string => !!x);
-  if (statuses.length && subs.length) filters.push({ OR: [{ status: { in: statuses } }, { subStatus: { in: subs } }] });
-  else if (statuses.length) filters.push({ status: { in: statuses } });
-  else if (subs.length) filters.push({ subStatus: { in: subs } });
+  // a status is a built-in one, one a manager added ("x:<id>"), or "מאושר להיום/למחר" (a confirmed meeting that day)
+  const picked = many(sp.status);
+  const statuses = picked.filter(isLeadStatus);
+  const subs = picked.map(extraId).filter((x): x is string => !!x);
+  const t = sod(now);
+  const either: Prisma.LeadWhereInput[] = [];
+  if (statuses.length) either.push({ status: { in: statuses } });
+  if (subs.length) either.push({ subStatus: { in: subs } });
+  for (const [key, from] of [[CONF_FILTER.today, t], [CONF_FILTER.tomorrow, addDays(t, 1)]] as const)
+    if (picked.includes(key)) either.push({ meetings: { some: { status: "set", confirmed: true, startAt: { gte: from, lt: addDays(from, 1) } } } });
+  if (either.length) filters.push(either.length === 1 ? either[0] : { OR: either });
   // by client manager: managers only
   const owner = sp.owner && manager ? idsOr("ownerId", sp.owner) : null;
   if (owner) filters.push(owner);

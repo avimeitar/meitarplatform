@@ -385,7 +385,7 @@ function MeetingPeek({ m }: { m: CalMeeting }) {
         <b>
           {dayFull(start)} בשעה {fT(start)}
         </b>
-        <MeetingStatePill status={m.status} confirmed={m.confirmed} sub={m.sub} />
+        <MeetingStatePill status={m.status} confirmed={m.confirmed} sub={m.sub} startAt={m.startAt} />
       </p>
       <dl className="kv">
         <dt>איפה</dt>

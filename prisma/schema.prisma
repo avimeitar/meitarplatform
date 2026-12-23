@@ -287,6 +287,8 @@ model Meeting {
   status     String   @default("set") // set | cancel | held
   /// a status a manager added, standing on `status`
   subStatus  String?
+  /// the client's car, for the parking at the office
+  carNumber  String?
   confirmed  Boolean  @default(false)
   setById    String?
   setBy      User?    @relation("MeetingSetBy", fields: [setById], references: [id])

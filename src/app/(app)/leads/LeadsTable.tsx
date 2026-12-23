@@ -11,7 +11,7 @@ import { BulkBar, type BulkLists } from "./BulkBar";
 import { ScorePill } from "@/components/crm/Score";
 import { SortTh, type ColumnSorts } from "@/components/ui/SortTh";
 
-export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; sub: string | null; lostReason: string | null; email: string | null; lastActivity: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean; level: string | null; points: number | null };
+export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; sub: string | null; conf: string | null; lostReason: string | null; email: string | null; lastActivity: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean; level: string | null; points: number | null };
 
 export type { ColumnSorts };
 
@@ -117,7 +117,7 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
                 <td className="c-src" data-col="source">{r.source}</td>
                 <td className="c-proj" data-col="project">{r.projectName}</td>
                 <td className="c-status" data-col="status">
-                  <StatusPill status={r.status} sub={r.sub} />
+                  <StatusPill status={r.status} sub={r.sub} conf={r.conf} />
                   {r.status === "lost" && r.lostReason && !r.sub ? <span className="st-note">{r.lostReason}</span> : null}
                 </td>
                 {showLevel && (

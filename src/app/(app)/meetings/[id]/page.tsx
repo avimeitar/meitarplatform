@@ -38,6 +38,7 @@ export default async function MeetingPage({ params }: { params: Promise<{ id: st
     place: m.place,
     status: m.status,
     sub: m.subStatus,
+    carNumber: m.carNumber,
     confirmed: m.confirmed,
     note: m.note ?? "",
     subject: m.subject ?? "",
