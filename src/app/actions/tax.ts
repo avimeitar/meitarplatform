@@ -8,7 +8,7 @@ import { prisma } from "@/lib/db";
 import { parseCsv } from "@/lib/fireberry";
 import { normalizePhone } from "@/lib/phone";
 import { ActionError, isManagement, requestIp, requireActionUser } from "@/lib/session";
-import { isTaxStatus, newTaxKey, setTaxCost, setTaxOwners, takeTaxLead, TAX_STATUS, taxAllowed, taxOwners } from "@/lib/tax";
+import { isTaxStatus, newTaxKey, rowTime, setTaxCost, setTaxOwners, takeTaxLead, TAX_STATUS, taxAllowed, taxOwners } from "@/lib/tax";
 
 /** A system administrator whom the tax refunds belong to. */
 async function taxUser() {
@@ -150,9 +150,7 @@ export async function importTaxCsvAction(text: string): Promise<ActionResult<{ c
     const reasons = new Set<string>();
     for (const r of rows.slice(1, 20_001)) {
       const body = Object.fromEntries(head.map((h, i) => [h || `col${i}`, r[i] ?? ""]));
-      const dateKey = head.find((h) => /^(created_time|date|תאריך|נוצר|timestamp|time)$/i.test(h.replace(/\s+/g, "_")));
-      const at = dateKey ? new Date(String(body[dateKey])) : null;
-      const res = await takeTaxLead(body, { at: at && !Number.isNaN(at.getTime()) && at.getTime() < Date.now() + 86_400_000 ? at : undefined, by: u.name });
+      const res = await takeTaxLead(body, { at: rowTime(body), by: u.name });
       if (!res.ok) {
         failed++;
         reasons.add(/^Missing phone/.test(res.error) ? "בלי טלפון" : /phone number/.test(res.error) ? "טלפון לא תקין" : "שורה לא תקינה");
