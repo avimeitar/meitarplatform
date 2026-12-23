@@ -1,0 +1,198 @@
+import Link from "next/link";
+import { isMonth, monthOf, shiftMonth } from "@/lib/crm/campaigns";
+import { prisma } from "@/lib/db";
+import { TAX_OPEN, TAX_ORDER, TAX_STATUS, taxKey, taxReport } from "@/lib/tax";
+import { ils, int, monthName } from "./money";
+
+export const metadata = { title: "לוח בקרה" };
+
+export default async function TaxDashboard({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
+  const sp = await searchParams;
+  const now = new Date();
+  const month = sp.m && isMonth(sp.m) ? sp.m : monthOf(now);
+  const [r, key, latest] = await Promise.all([
+    taxReport(month, now),
+    taxKey(),
+    prisma.taxLead.findMany({ orderBy: { createdAt: "desc" }, take: 8, select: { id: true, name: true, campaign: true, status: true, createdAt: true } }),
+  ]);
+  const t = r.total;
+  const roi = t.cost ? Math.round(((t.fees - t.cost) / t.cost) * 100) : null;
+  const max = Math.max(1, ...r.days.map((d) => d.leads));
+  const open = TAX_OPEN.reduce((n, s) => n + r.byStatus[s], 0);
+  return (
+    <>
+      <div className="tx-head">
+        <div>
+          <h1>לוח בקרה</h1>
+          <p>
+            {monthName(month)} · {int(t.leads)} לידים · {open} בטיפול עכשיו
+          </p>
+        </div>
+        <div className="tx-acts">
+          <Link className="tx-btn ghost sm" href={`/tax?m=${shiftMonth(month, -1)}`}>
+            → החודש הקודם
+          </Link>
+          {month !== monthOf(now) && (
+            <Link className="tx-btn ghost sm" href={`/tax?m=${shiftMonth(month, 1)}`}>
+              החודש הבא ←
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {!key && (
+        <div className="tx-card" style={{ marginBottom: 16, borderColor: "var(--tx-gold)" }}>
+          <b>עוד לא מחובר ל-Make.</b> <span className="tx-muted">כדי שהלידים ייכנסו לכאן לבד, יוצרים כתובת קליטה ומוסיפים אותה בתרחיש של Make.</span>{" "}
+          <Link href="/tax/connect">לחיבור ←</Link>
+        </div>
+      )}
+
+      <div className="tx-kpis">
+        <div className="tx-kpi em">
+          <span>לידים היום</span>
+          <b>{int(r.today)}</b>
+          <small>{int(r.week)} בשבעת הימים האחרונים</small>
+        </div>
+        <div className="tx-kpi">
+          <span>לידים החודש</span>
+          <b>{int(t.leads)}</b>
+        </div>
+        <div className="tx-kpi">
+          <span>עלות החודש</span>
+          <b>{ils(t.cost)}</b>
+          <small>
+            <Link href={`/tax/costs?m=${month}`}>{t.cost == null ? "להזין עלויות" : "לעדכן"}</Link>
+          </small>
+        </div>
+        <div className="tx-kpi gold">
+          <span>עלות לליד</span>
+          <b>{ils(t.cpl)}</b>
+        </div>
+        <div className="tx-kpi em">
+          <span>הכסף הוחזר</span>
+          <b>{int(t.refunded)}</b>
+          <small>{t.leads ? `${Math.round((t.refunded / t.leads) * 100)}% מהלידים` : ""}</small>
+        </div>
+        <div className="tx-kpi gold">
+          <span>הכנסות (עמלות)</span>
+          <b>{ils(t.fees)}</b>
+          <small>{roi == null ? "" : `החזר על ההשקעה ${roi}%`}</small>
+        </div>
+      </div>
+
+      <div className="tx-grid tx-2">
+        <div>
+          <div className="tx-card">
+            <h2>לידים ביום</h2>
+            <div className="tx-bars" role="img" aria-label={`לידים ביום ב${monthName(month)}`}>
+              {r.days.map((d) => (
+                <i key={d.day} className={d.leads ? "" : "zero"} style={{ height: `${(d.leads / max) * 100}%` }} title={`${d.day.slice(8)}.${d.day.slice(5, 7)}: ${d.leads} לידים`} />
+              ))}
+            </div>
+            <div className="tx-bars-axis">
+              <span>{r.days[0]?.day.slice(8)}.{r.days[0]?.day.slice(5, 7)}</span>
+              <span>{r.days.at(-1)?.day.slice(8)}.{r.days.at(-1)?.day.slice(5, 7)}</span>
+            </div>
+          </div>
+          <div className="tx-card">
+            <h2>לפי קמפיין</h2>
+            {r.lines.length ? (
+              <div className="tx-scroll">
+                <table className="tx-table">
+                  <thead>
+                    <tr>
+                      <th>קמפיין</th>
+                      <th className="n">לידים</th>
+                      <th className="n">עלות</th>
+                      <th className="n">עלות לליד</th>
+                      <th className="n">בטיפול</th>
+                      <th className="n">הוחזר</th>
+                      <th className="n">עמלות</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.lines.map((l) => (
+                      <tr key={l.campaign}>
+                        <td>
+                          <Link className="row" href={`/tax/leads?c=${encodeURIComponent(l.campaign)}`}>
+                            {l.campaign}
+                          </Link>
+                        </td>
+                        <td className="n">{int(l.leads)}</td>
+                        <td className="n">{ils(l.cost)}</td>
+                        <td className="n">{ils(l.cpl)}</td>
+                        <td className="n">{int(l.working)}</td>
+                        <td className="n">{int(l.refunded)}</td>
+                        <td className="n">{ils(l.fees)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td>סה״כ</td>
+                      <td className="n">{int(t.leads)}</td>
+                      <td className="n">{ils(t.cost)}</td>
+                      <td className="n">{ils(t.cpl)}</td>
+                      <td className="n">{int(t.working)}</td>
+                      <td className="n">{int(t.refunded)}</td>
+                      <td className="n">{ils(t.fees)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            ) : (
+              <p className="tx-empty">עוד אין לידים בחודש הזה.</p>
+            )}
+          </div>
+        </div>
+        <div>
+          <div className="tx-card">
+            <h2>איפה כולם עומדים</h2>
+            <div className="tx-pipe">
+              {TAX_ORDER.map((s) => (
+                <Link key={s} href={`/tax/leads?s=${s}`}>
+                  <span className={"tx-st " + TAX_STATUS[s].tone}>{TAX_STATUS[s].l}</span>
+                  <b>{int(r.byStatus[s])}</b>
+                </Link>
+              ))}
+            </div>
+            {r.due > 0 && (
+              <p style={{ marginTop: 12 }}>
+                <Link href="/tax/leads?s=due">{r.due} לידים מחכים לחזרה עכשיו ←</Link>
+              </p>
+            )}
+          </div>
+          <div className="tx-card">
+            <h2>נכנסו לאחרונה</h2>
+            {latest.length ? (
+              <table className="tx-table">
+                <tbody>
+                  {latest.map((l) => (
+                    <tr key={l.id}>
+                      <td>
+                        <Link className="row" href={`/tax/leads/${l.id}`}>
+                          {l.name}
+                        </Link>
+                        <div className="tx-muted" style={{ fontSize: "var(--fs-1)" }}>
+                          {l.campaign || "ללא קמפיין"}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={"tx-st " + (TAX_STATUS[l.status as keyof typeof TAX_STATUS]?.tone ?? "new")}>{TAX_STATUS[l.status as keyof typeof TAX_STATUS]?.l ?? l.status}</span>
+                      </td>
+                      <td className="n tx-muted" suppressHydrationWarning>
+                        {l.createdAt.toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="tx-empty">עוד לא נכנסו לידים.</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

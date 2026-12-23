@@ -1404,3 +1404,6 @@ a.cev,a.mev{text-decoration:none}
 .due-more input{width:84px;height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;font:inherit}
 .due-more select{height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font:inherit}
 .due-more output{font-weight:600;color:var(--blue-ink)}
+/* the way into the tax refunds: it looks like what it opens */
+.nav a.nav-tax{margin-top:6px;background:linear-gradient(135deg,#123A28,#0C1F17);border:1px solid #2A5A43;color:#9FF0C8}
+.nav a.nav-tax:hover{border-color:#2FD68D;color:#fff}

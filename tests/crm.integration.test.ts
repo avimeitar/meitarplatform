@@ -948,3 +948,57 @@ d("copying from Fireberry on a real database", () => {
     expect((await fbf.makePlan(b)).totals.moves).toBe(0);
   });
 });
+
+d("tax refunds on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "TaxLead", "TaxNote", "TaxCost" CASCADE');
+    await prisma.setting.deleteMany({ where: { key: { startsWith: "tax." } } });
+  });
+  afterAll(async () => {
+    await prisma?.$disconnect();
+  });
+
+  it("a lead from Make comes in once, the same phone again is a note, and nothing reaches the real estate clients", async () => {
+    const tax = await import("@/lib/tax");
+    const leadsBefore = await prisma.lead.count();
+    const a = await tax.takeTaxLead({ full_name: "דנה בדיקה", phone_number: "+972521110001", campaign_name: "שכירים", adset_name: "נשים", ad_name: "סרטון 1", "כמה שנים": "8" });
+    expect(a).toMatchObject({ ok: true, created: true });
+    const again = await tax.takeTaxLead({ full_name: "דנה בדיקה", phone_number: "052-111-0001", campaign_name: "שכירים" });
+    expect(again).toMatchObject({ ok: true, created: false });
+    expect(await tax.takeTaxLead({ full_name: "בלי טלפון" })).toMatchObject({ ok: false });
+    const l = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972521110001" }, include: { notes: true } });
+    expect(l).toMatchObject({ name: "דנה בדיקה", campaign: "שכירים", adset: "נשים", ad: "סרטון 1", status: "new" });
+    expect(l.notes.map((n) => n.kind)).toEqual(["in"]);
+    expect(await prisma.lead.count()).toBe(leadsBefore);
+
+    // the numbers of the month: leads, cost, cost per lead, refunds and fees
+    await prisma.taxLead.update({ where: { id: l.id }, data: { status: "refunded", fee: 1500 } });
+    await tax.takeTaxLead({ full_name: "שני", phone_number: "+972521110002", campaign_name: "שכירים" });
+    const month = (await import("@/lib/crm/campaigns")).monthOf(new Date());
+    await tax.setTaxCost("שכירים", month, 600);
+    const r = await tax.taxReport(month);
+    expect(r.lines.find((x) => x.campaign === "שכירים")).toMatchObject({ leads: 2, cost: 600, cpl: 300, refunded: 1, fees: 1500, working: 1 });
+    expect(r.byStatus.refunded).toBe(1);
+  });
+
+  it("only system administrators, and once it is someone's, only theirs", async () => {
+    const tax = await import("@/lib/tax");
+    const { ALL_PERMISSIONS } = await import("@/lib/permissions");
+    const admin = { id: "a1", permissions: [...ALL_PERMISSIONS] };
+    const other = { id: "a2", permissions: [...ALL_PERMISSIONS] };
+    const rep = { id: "r1", permissions: ["leads.view_all", "leads.edit"] as typeof ALL_PERMISSIONS };
+    expect(await tax.taxAllowed(rep)).toBe(false);
+    expect(await tax.taxAllowed(admin)).toBe(true);
+    await tax.setTaxOwners(["a1"]);
+    expect(await tax.taxAllowed(admin)).toBe(true);
+    expect(await tax.taxAllowed(other)).toBe(false);
+    // the intake address works with its key only
+    const key = await tax.newTaxKey();
+    expect(await tax.taxKeyMatches(key)).toBe(true);
+    expect(await tax.taxKeyMatches(key + "x")).toBe(false);
+    expect(await tax.taxKeyMatches(null)).toBe(false);
+  });
+});

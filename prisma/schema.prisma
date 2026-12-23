@@ -824,3 +824,59 @@ model CampaignCost {
   @@unique([kind, name, month])
   @@index([month])
 }
+
+// ---------------------------------------------------------------- tax refunds (a separate business, for the system administrators only)
+
+/// A lead of the tax refund campaign. Kept apart from the real estate clients: no rep, automation or report sees it.
+model TaxLead {
+  id         String    @id @default(cuid())
+  name       String
+  phone      String    @unique
+  email      String?
+  /// new | noans | working | docs | filed | refunded | lost
+  status     String    @default("new")
+  campaign   String?
+  adset      String?
+  ad         String?
+  form       String?
+  platform   String?
+  /// the expected refund, and what the business earns from it (₪)
+  refund     Int?
+  fee        Int?
+  nextAt     DateTime?
+  lostReason String?
+  payload    Json?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  /// the last time it came in (again)
+  lastInAt   DateTime  @default(now())
+  notes      TaxNote[]
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([campaign])
+}
+
+model TaxNote {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      TaxLead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// note | status | in (came in again) | call
+  kind      String   @default("note")
+  text      String
+  byName    String?
+  createdAt DateTime @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+/// What a campaign of the tax refunds cost in a month (₪).
+model TaxCost {
+  id        String   @id @default(cuid())
+  campaign  String
+  month     String
+  amount    Int
+  updatedAt DateTime @updatedAt
+
+  @@unique([campaign, month])
+}
