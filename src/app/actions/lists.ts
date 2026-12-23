@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { run, type ActionResult } from "@/lib/action";
 import { audit } from "@/lib/audit";
-import { MEETING_STATE_ORDER, TASK_STATE_ORDER } from "@/lib/crm/constants";
+import { randomBytes } from "node:crypto";
+import { MEETING_STATE_ORDER, MEETING_STATES, ST, TASK_STATE_ORDER } from "@/lib/crm/constants";
+import { cleanExtras, LEAD_BASES, MAX_EXTRA, MEETING_BASES } from "@/lib/crm/extraStatus";
 import { prisma } from "@/lib/db";
 import { cleanTemplates, MAX_TEMPLATES, MAX_TEXT, MAX_TITLE, MEETING_TEMPLATE, type WaTemplate } from "@/lib/crm/messages";
 import { cleanItem, saveList } from "@/lib/lists";
@@ -117,5 +119,32 @@ export async function saveMessagesAction(list: WaTemplate[]): Promise<ActionResu
     await record(u, "whatsapp messages", { count: value.length });
     refresh();
     return { message: "ההודעות נשמרו" };
+  });
+}
+
+/**
+ * Statuses a manager adds, for clients or for meetings: a name, and the built-in status it behaves like. A new one
+ * comes without an id and gets one; one taken off the list goes back to showing its built-in status.
+ */
+export async function saveExtraStatusesAction(kind: "lead" | "meeting", list: { id?: string; name: string; base: string }[]): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("lists.manage");
+    if (kind !== "lead" && kind !== "meeting") throw new ActionError("רשימה לא מוכרת");
+    const bases: readonly string[] = kind === "lead" ? LEAD_BASES : MEETING_BASES;
+    const builtIn = new Set<string>(kind === "lead" ? Object.values(ST).map((x) => x.l) : Object.values(MEETING_STATES).map((x) => x.l));
+    const rows = (Array.isArray(list) ? list : []).map((x) => ({ id: typeof x?.id === "string" && x.id ? x.id : randomBytes(6).toString("hex"), name: cleanItem(x?.name, 30), base: String(x?.base ?? "") }));
+    const clash = rows.find((r) => builtIn.has(r.name));
+    if (clash) throw new ActionError(`״${clash.name}״ כבר קיים כסטטוס רגיל`);
+    if (rows.some((r) => !r.name)) throw new ActionError("לכל סטטוס צריך שם");
+    if (rows.some((r) => !bases.includes(r.base))) throw new ActionError("לכל סטטוס צריך לבחור איך הוא מתנהג");
+    const names = rows.map((r) => r.name);
+    const twice = names.find((n, i) => names.indexOf(n) !== i);
+    if (twice) throw new ActionError(`״${twice}״ מופיע פעמיים`);
+    if (rows.length > MAX_EXTRA) throw new ActionError(`עד ${MAX_EXTRA} סטטוסים`);
+    const items = cleanExtras(rows, bases);
+    await saveList(kind === "lead" ? "leadExtra" : "meetingExtra", items);
+    await record(u, kind === "lead" ? "lead statuses" : "meeting statuses", { count: items.length });
+    refresh();
+    return { message: kind === "lead" ? "הסטטוסים של הלקוחות נשמרו" : "הסטטוסים של הפגישות נשמרו" };
   });
 }

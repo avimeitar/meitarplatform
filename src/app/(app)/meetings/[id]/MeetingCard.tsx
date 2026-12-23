@@ -17,6 +17,7 @@ export type MeetingCardData = {
   createdAt: string;
   place: string;
   status: string;
+  sub: string | null;
   confirmed: boolean;
   note: string;
   subject: string;
@@ -24,7 +25,7 @@ export type MeetingCardData = {
   setByName: string | null;
   host: { id: string; name: string } | null;
   project: { id: string; name: string } | null;
-  client: { name: string; leadId: string | null; phone: string; phoneRaw: string; email: string; status: string | null; ownerName: string | null };
+  client: { name: string; leadId: string | null; phone: string; phoneRaw: string; email: string; status: string | null; sub: string | null; ownerName: string | null };
   history: { id: string; text: string; at: string; by: string | null }[];
   canEdit: boolean;
 };
@@ -59,7 +60,7 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
               {dayFull(start)} בשעה {fT(start)}
             </span>
             <span>{m.place || OFFICE.place}</span>
-            <MeetingStatePill status={m.status} confirmed={m.confirmed} />
+            <MeetingStatePill status={m.status} confirmed={m.confirmed} sub={m.sub} />
           </p>
         </div>
         <div className="lead-actions">
@@ -224,7 +225,7 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
                 <>
                   <dt>סטטוס</dt>
                   <dd>
-                    <StatusPill status={m.client.status} />
+                    <StatusPill status={m.client.status} sub={m.client.sub} />
                   </dd>
                 </>
               )}

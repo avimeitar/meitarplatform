@@ -9,7 +9,7 @@ import { nOf, Owner } from "@/components/crm/bits";
 import { useLeadSheets } from "@/components/crm/Sheets";
 import { dayFull, fT, iso } from "@/lib/crm/dates";
 
-export type MeetingRowData = { id: string; leadId: string | null; leadName: string; phoneRaw: string; projectName: string; subject: string; startAt: string; place: string; status: string; confirmed: boolean; setByName: string | null; hostName: string | null; canEdit: boolean };
+export type MeetingRowData = { id: string; leadId: string | null; leadName: string; phoneRaw: string; projectName: string; subject: string; startAt: string; place: string; status: string; sub: string | null; confirmed: boolean; setByName: string | null; hostName: string | null; canEdit: boolean };
 
 export function NewMeetingButton() {
   const sheets = useLeadSheets();

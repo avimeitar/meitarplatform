@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { Icon } from "@/components/Icon";
 import { ST, ST_ORDER } from "@/lib/crm/constants";
 import { getLists } from "@/lib/lists";
+import { extraValue } from "@/lib/crm/extraStatus";
 import { fD, fT, wall } from "@/lib/crm/dates";
 import {
   ACT,
@@ -178,6 +179,7 @@ export default async function LeadsPage({
     source: l.source,
     projectName: l.project?.name ?? "",
     status: l.status,
+    sub: l.subStatus,
     lostReason: l.lostReason,
     email: l.email,
     lastActivity: createdText(l.lastActivityAt),
@@ -394,7 +396,7 @@ export default async function LeadsPage({
                     name="status"
                     value={many(sp.status)}
                     placeholder="כל הסטטוסים"
-                    options={ST_ORDER.map((x) => [x, ST[x].l] as [string, string])}
+                    options={[...ST_ORDER.map((x) => [x, ST[x].l] as [string, string]), ...lists.leadExtra.map((x) => [extraValue(x.id), x.name] as [string, string])]}
                   />
                   {admin && (
                   <Pick

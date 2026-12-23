@@ -51,7 +51,7 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
       orderBy: { lastAt: "desc" },
       take: 80,
       include: {
-        lead: { select: { id: true, name: true, status: true, source: true, createdAt: true, optOutAt: true } },
+        lead: { select: { id: true, name: true, status: true, subStatus: true, source: true, createdAt: true, optOutAt: true } },
         messages: { orderBy: { createdAt: "desc" }, take: 1, select: { direction: true, status: true } },
       },
     }),
@@ -184,7 +184,7 @@ async function ChatView({ chat, u, now, back }: { chat: ChatFull; u: Awaited<Ret
             <span className="ltr">{formatPhone(chat.phone)}</span>
             {lead?.project && <span className="hide-m">{lead.project.name}</span>}
             {lead && <span className="hide-m">מנהל לקוח: {lead.owner?.name ?? "לא שויך"}</span>}
-            {lead && <StatusPill status={lead.status} />}
+            {lead && <StatusPill status={lead.status} sub={lead.subStatus} />}
             {lead?.optOutAt && <span className="tag bad">הסרה מדיוורים</span>}
           </small>
         </div>

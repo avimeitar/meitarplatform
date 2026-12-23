@@ -1407,3 +1407,9 @@ a.cev,a.mev{text-decoration:none}
 /* the way into the tax refunds: it looks like what it opens */
 .nav a.nav-tax{margin-top:6px;background:linear-gradient(135deg,#123A28,#0C1F17);border:1px solid #2A5A43;color:#9FF0C8}
 .nav a.nav-tax:hover{border-color:#2FD68D;color:#fff}
+/* statuses a manager adds */
+.set-list .set-xname{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid var(--field-line);border-radius:8px;background:var(--surface);font-weight:500}
+.set-list .sel select,.set-add .sel select{height:34px;max-width:200px}
+.set-add .sel select{height:38px}
+.set-add:has(.sel){max-width:none;flex-wrap:wrap}
+.mstates-x{margin-top:8px}

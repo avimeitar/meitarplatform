@@ -17,6 +17,7 @@ export type CalMeeting = {
   startAt: string;
   place: string;
   status: string;
+  sub: string | null;
   confirmed: boolean;
   projectName: string;
   subject: string;
@@ -384,7 +385,7 @@ function MeetingPeek({ m }: { m: CalMeeting }) {
         <b>
           {dayFull(start)} בשעה {fT(start)}
         </b>
-        <MeetingStatePill status={m.status} confirmed={m.confirmed} />
+        <MeetingStatePill status={m.status} confirmed={m.confirmed} sub={m.sub} />
       </p>
       <dl className="kv">
         <dt>איפה</dt>

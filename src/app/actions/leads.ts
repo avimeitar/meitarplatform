@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { run, type ActionResult } from "@/lib/action";
 import { audit } from "@/lib/audit";
-import { isLeadStatus, isMeetingState, isMeetingStatus, isTaskState, meetingClient, OFFICE } from "@/lib/crm/constants";
+import { isLeadStatus, isMeetingState, isMeetingStatus, isTaskState, meetingClient, OFFICE, type LeadStatus, type MeetingStatus } from "@/lib/crm/constants";
+import { extraId } from "@/lib/crm/extraStatus";
 import { getLists } from "@/lib/lists";
 import { LATER, laterDate, laterLabel, type LaterKey } from "@/lib/crm/dates";
 import * as crm from "@/lib/crm/service";
@@ -187,10 +188,14 @@ export async function meetingStatusAction(meetingId: string, status: string): Pr
 export async function meetingStateAction(meetingId: string, state: string): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("leads.edit");
-    if (!isMeetingState(state)) throw new ActionError("סטטוס לא מוכר");
+    const xid = extraId(String(state ?? ""));
+    const extra = xid ? (await getLists()).meetingExtra.find((x) => x.id === xid) : null;
+    if (xid && !extra) throw new ActionError("הסטטוס הזה כבר לא קיים. כדאי לרענן את הדף");
+    if (!extra && !isMeetingState(state)) throw new ActionError("סטטוס לא מוכר");
     const m = await meetingFor(u, meetingId);
     const { result, undoId } = await withUndo(u.id, "עדכון סטטוס פגישה", async (tx, rec) => {
-      if (state !== "set" && state !== "confirmed") return crm.setMeetingStatus(tx, rec, m.id, state, by(u));
+      if (extra) return crm.setMeetingStatus(tx, rec, m.id, extra.base as MeetingStatus, by(u), extra);
+      if (state !== "set" && state !== "confirmed") return crm.setMeetingStatus(tx, rec, m.id, state as MeetingStatus, by(u));
       const moved = await crm.setMeetingStatus(tx, rec, m.id, "set", by(u));
       await crm.confirmMeeting(tx, rec, m.id, by(u), state === "confirmed");
       return moved || `הפגישה סומנה ״${(await getLists()).meeting[state]}״`;
@@ -240,8 +245,21 @@ export async function updateMeetingAction(meetingId: string, input: z.input<type
 export async function setLeadStatusAction(leadId: string, status: string, reason?: string): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("leads.edit");
-    if (!isLeadStatus(status)) throw new ActionError("סטטוס לא מוכר");
+    const xid = extraId(String(status ?? ""));
+    const extra = xid ? (await getLists()).leadExtra.find((x) => x.id === xid) : null;
+    if (xid && !extra) throw new ActionError("הסטטוס הזה כבר לא קיים. כדאי לרענן את הדף");
     const lead = await leadFor(u, leadId);
+    if (extra) {
+      const base = extra.base as LeadStatus;
+      const { result, undoId } = await withUndo(u.id, `סימון ״${extra.name}״`, async (tx, rec) => {
+        if (base === "lost") return crm.logLost(tx, rec, lead.id, by(u), extra.name, false, extra);
+        await crm.setLeadStatus(tx, rec, lead.id, base, u.id, { sub: extra });
+        return base === "won" ? `מזל טוב! נרשמה עסקה עם ${lead.name}` : `הסטטוס עודכן ל״${extra.name}״`;
+      });
+      refresh();
+      return { message: result, undoId };
+    }
+    if (!isLeadStatus(status)) throw new ActionError("סטטוס לא מוכר");
     if (status === "noans") {
       const { result, undoId } = await withUndo(u.id, "תיעוד שיחה בלי מענה", (tx, rec) => crm.logNoAnswer(tx, rec, lead.id, by(u), { park: true }));
       refresh();

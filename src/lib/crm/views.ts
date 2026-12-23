@@ -9,9 +9,9 @@ import { buildQueue } from "./service";
 
 const RECENT_DONE_MS = 15 * 60_000;
 
-export type AgendaItem = { id: string; leadId: string | null; leadName: string; projectName: string; startAt: string; place: string; status: string; confirmed: boolean; hostName: string | null };
+export type AgendaItem = { id: string; leadId: string | null; leadName: string; projectName: string; startAt: string; place: string; status: string; sub: string | null; confirmed: boolean; hostName: string | null };
 export type TaskRow = { id: string; title: string; dueAt: string; done: boolean; state: TaskState; leadId: string | null; leadName: string | null; userName: string | null };
-export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number };
+export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; sub: string | null; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number };
 
 export function leadScope(u: CurrentUser): Prisma.LeadWhereInput {
   return can(u, "leads.view_all") ? {} : { ownerId: u.id };
@@ -40,7 +40,7 @@ export async function agendaFor(where: Prisma.MeetingWhereInput, now = new Date(
     orderBy: { startAt: "asc" },
     include: { lead: { select: { name: true } }, project: { select: { name: true } }, host: { select: { name: true } } },
   });
-  return rows.map((m) => ({ id: m.id, leadId: m.leadId, leadName: meetingClient(m), projectName: m.project?.name ?? "", startAt: m.startAt.toISOString(), place: m.place, status: m.status, confirmed: m.confirmed, hostName: m.host?.name ?? null }));
+  return rows.map((m) => ({ id: m.id, leadId: m.leadId, leadName: meetingClient(m), projectName: m.project?.name ?? "", startAt: m.startAt.toISOString(), place: m.place, status: m.status, sub: m.subStatus, confirmed: m.confirmed, hostName: m.host?.name ?? null }));
 }
 
 export async function queueRows(userId: string): Promise<QueueRow[]> {
@@ -55,7 +55,7 @@ export async function queueRows(userId: string): Promise<QueueRow[]> {
   for (const x of q) {
     const l = byId.get(x.leadId);
     if (!l) continue;
-    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities[0]?.text ?? null, attempts: l.attempts });
+    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, sub: l.subStatus, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities[0]?.text ?? null, attempts: l.attempts });
   }
   return rows;
 }

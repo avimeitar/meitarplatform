@@ -99,6 +99,7 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
     startAt: m.startAt.toISOString(),
     place: m.place,
     status: m.status,
+    sub: m.subStatus,
     confirmed: m.confirmed,
     projectName: m.project?.name ?? "",
     subject: m.subject ?? "",

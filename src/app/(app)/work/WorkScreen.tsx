@@ -85,7 +85,7 @@ export function WorkScreen({ rows }: { rows: QueueRow[] }) {
         <span className={"why" + (current.meetingId ? " meet" : current.late ? " late" : "")}>{current.why}</span>
         <h1 className="wname">{current.name}</h1>
         <p className="wmeta">
-          {[current.projectName, current.source ? `מקור: ${current.source}` : ""].filter(Boolean).join(". ")} <StatusPill status={current.status} />
+          {[current.projectName, current.source ? `מקור: ${current.source}` : ""].filter(Boolean).join(". ")} <StatusPill status={current.status} sub={current.sub} />
         </p>
         <a className="wphone ltr" href={`tel:${current.phoneRaw}`}>
           {current.phone}

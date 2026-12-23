@@ -194,6 +194,8 @@ model Lead {
   projectId      String?
   project        Project?  @relation(fields: [projectId], references: [id])
   status         String    @default("new")
+  /// a status a manager added (רשימות והגדרות), standing on `status`
+  subStatus      String?
   lostReason     String?
   ownerId        String?
   owner          User?     @relation("LeadOwner", fields: [ownerId], references: [id])
@@ -283,6 +285,8 @@ model Meeting {
   startAt    DateTime
   place      String
   status     String   @default("set") // set | cancel | held
+  /// a status a manager added, standing on `status`
+  subStatus  String?
   confirmed  Boolean  @default(false)
   setById    String?
   setBy      User?    @relation("MeetingSetBy", fields: [setById], references: [id])

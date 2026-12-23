@@ -5,6 +5,7 @@ import type { Recorder } from "@/lib/undo";
 import { meetingClient, MS, OPEN_STATUSES, ST, taskState, type LeadStatus, type MeetingStatus, type TaskState } from "./constants";
 import { HOUR, WD, addDays, at, fD, fT, nextWorkday, relTime, sameDay, sod } from "./dates";
 import { getLists } from "@/lib/lists";
+import { leadStatusName, type ExtraStatus } from "./extraStatus";
 import { defaultLeadOwner } from "@/lib/settings";
 
 type By = { id: string; name: string };
@@ -55,19 +56,27 @@ async function closeOpenTasks(tx: Tx, rec: Recorder, leadId: string) {
   await voidAutoTasks(tx, rec, leadId);
 }
 
-export async function setLeadStatus(tx: Tx, rec: Recorder, leadId: string, st: LeadStatus, by: string | null, opts: { auto?: string; reason?: string | null } = {}) {
+/**
+ * `opts.sub`: a status a manager added, standing on `st`. Any other change of status takes it off, so an added
+ * status never outlives the built-in one it stands on.
+ */
+export async function setLeadStatus(tx: Tx, rec: Recorder, leadId: string, st: LeadStatus, by: string | null, opts: { auto?: string; reason?: string | null; sub?: ExtraStatus | null } = {}) {
   const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
   const reason = st === "lost" ? (opts.reason ?? lead.lostReason) : null;
-  if (lead.status === st && (st !== "lost" || reason === lead.lostReason)) return;
-  await rec.before("lead", leadId, ["status", "lostReason", "closedAt"]);
+  const sub = opts.sub && opts.sub.base === st ? opts.sub : null;
+  if (lead.status === st && (lead.subStatus ?? null) === (sub?.id ?? null) && (st !== "lost" || reason === lead.lostReason)) return;
+  await rec.before("lead", leadId, ["status", "subStatus", "lostReason", "closedAt"]);
   await tx.lead.update({
     where: { id: leadId },
-    data: { status: st, lostReason: reason, closedAt: st === "won" ? new Date() : lead.status === "won" ? null : lead.closedAt },
+    data: { status: st, subStatus: sub?.id ?? null, lostReason: reason, closedAt: st === "won" ? new Date() : lead.status === "won" ? null : lead.closedAt },
   });
-  const from = ST[lead.status as LeadStatus]?.l ?? lead.status;
+  const extras = lead.subStatus || sub ? (await getLists()).leadExtra : [];
+  const from = leadStatusName(lead.status, lead.subStatus, extras);
+  const to = sub?.name ?? ST[st].l;
+  if (from === to && (st !== "lost" || reason === lead.lostReason)) return;
   await addActivity(tx, rec, leadId, {
     kind: "status",
-    text: `הסטטוס השתנה מ״${from}״ ל״${ST[st].l}״` + (st === "lost" && reason ? `. סיבה: ${reason}` : ""),
+    text: `הסטטוס השתנה מ״${from}״ ל״${to}״` + (st === "lost" && reason && reason !== to ? `. סיבה: ${reason}` : ""),
     auto: opts.auto ?? null,
     userId: opts.auto ? null : by,
   });
@@ -250,22 +259,22 @@ export async function logCallback(tx: Tx, rec: Recorder, leadId: string, by: By,
   return `נשמר: לחזור ל${lead.name.split(/\s+/)[0]} ${label}. תופיע לך תזכורת`;
 }
 
-export async function logLost(tx: Tx, rec: Recorder, leadId: string, by: By, reason: string, fromCall: boolean): Promise<string> {
+export async function logLost(tx: Tx, rec: Recorder, leadId: string, by: By, reason: string, fromCall: boolean, sub?: ExtraStatus | null): Promise<string> {
   await lockLead(tx, leadId);
   const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
   if (fromCall) await addActivity(tx, rec, leadId, { kind: "call", text: "שיחה יוצאת: היה מענה", userId: by.id });
   if (fromCall && lead.attempts) await setLead(tx, rec, leadId, { attempts: 0 });
-  await setLeadStatus(tx, rec, leadId, "lost", by.id, { reason });
+  await setLeadStatus(tx, rec, leadId, "lost", by.id, { reason, sub });
   await closeOpenTasks(tx, rec, leadId);
   // meetings of a lead that is not relevant any more are cancelled, so nobody calls to confirm them
   const future = await tx.meeting.findMany({ where: { leadId, status: "set", startAt: { gte: new Date() } } });
   for (const m of future) {
-    await rec.before("meeting", m.id, ["status", "confirmed"]);
-    await tx.meeting.update({ where: { id: m.id }, data: { status: "cancel", confirmed: false } });
+    await rec.before("meeting", m.id, ["status", "subStatus", "confirmed"]);
+    await tx.meeting.update({ where: { id: m.id }, data: { status: "cancel", subStatus: null, confirmed: false } });
     await addActivity(tx, rec, leadId, { kind: "meeting", text: `הפגישה של ${meetingWhen(m.startAt)} בוטלה`, auto: "הלקוח סומן ״לא רלוונטי״", userId: by.id });
   }
   const cancelled = future.length === 0 ? "" : future.length === 1 ? ". הפגישה שנקבעה בוטלה" : `. ${future.length} פגישות שנקבעו בוטלו`;
-  return `סומן ״לא רלוונטי״: ${reason}${cancelled}`;
+  return sub ? `סומן ״${sub.name}״${cancelled}` : `סומן ״לא רלוונטי״: ${reason}${cancelled}`;
 }
 
 // ---------------------------------------------------------------- meetings
@@ -294,8 +303,8 @@ export async function bookMeeting(tx: Tx, rec: Recorder, leadId: string, by: By,
 export async function moveMeeting(tx: Tx, rec: Recorder, meetingId: string, by: By, start: Date) {
   await lockMeeting(tx, meetingId);
   const m = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId }, include: { lead: { select: { status: true } } } });
-  await rec.before("meeting", meetingId, ["startAt", "status", "confirmed"]);
-  await tx.meeting.update({ where: { id: meetingId }, data: { startAt: start, status: "set", confirmed: false } });
+  await rec.before("meeting", meetingId, ["startAt", "status", "subStatus", "confirmed"]);
+  await tx.meeting.update({ where: { id: meetingId }, data: { startAt: start, status: "set", subStatus: null, confirmed: false } });
   if (!m.leadId || !m.lead) return; // a meeting without a lead has no card to update
   await addActivity(tx, rec, m.leadId, { kind: "meeting", text: `הפגישה הועברה ל${meetingWhen(start)}`, userId: by.id });
   await setLead(tx, rec, m.leadId, { nextAt: start });
@@ -317,21 +326,32 @@ export async function confirmMeeting(tx: Tx, rec: Recorder, meetingId: string, b
  * Changes a meeting's status and keeps its lead, if it has one, in step: held → "התקיימה פגישה" with a follow-up call,
  * cancelled → "לתאם מחדש" with a task. A signed deal is never moved back, and a lead marked not relevant stays that way.
  */
-export async function setMeetingStatus(tx: Tx, rec: Recorder, meetingId: string, st: MeetingStatus, by: By): Promise<string> {
+/** `sub`: a status a manager added, standing on `st`. Choosing any built-in one takes it off. */
+export async function setMeetingStatus(tx: Tx, rec: Recorder, meetingId: string, st: MeetingStatus, by: By, sub: ExtraStatus | null = null): Promise<string> {
   await lockMeeting(tx, meetingId);
   const m = await tx.meeting.findUniqueOrThrow({ where: { id: meetingId }, include: { lead: true } });
-  if (m.status === st) return "";
-  await rec.before("meeting", meetingId, ["status", "confirmed"]);
-  await tx.meeting.update({ where: { id: meetingId }, data: { status: st, confirmed: st === "set" ? m.confirmed : false } });
+  const subId = sub && sub.base === st ? sub.id : null;
   const first = meetingClient(m).split(/\s+/)[0];
-  if (!m.leadId || !m.lead) return (m.clientName ? `הפגישה עם ${first}` : "הפגישה") + ` סומנה ״${MS[st].l}״`;
+  if (m.status === st) {
+    if ((m.subStatus ?? null) === subId) return "";
+    // the same built-in status, only the added one changes: nothing else follows from it
+    await rec.before("meeting", meetingId, ["subStatus"]);
+    await tx.meeting.update({ where: { id: meetingId }, data: { subStatus: subId } });
+    const name = sub && subId ? sub.name : (await getLists()).meeting[st === "set" && m.confirmed ? "confirmed" : st];
+    if (m.leadId) await addActivity(tx, rec, m.leadId, { kind: "meeting", text: `הפגישה של ${meetingWhen(m.startAt)} סומנה ״${name}״`, userId: by.id });
+    return (m.leadId || m.clientName ? `הפגישה עם ${first}` : "הפגישה") + ` סומנה ״${name}״`;
+  }
+  await rec.before("meeting", meetingId, ["status", "subStatus", "confirmed"]);
+  await tx.meeting.update({ where: { id: meetingId }, data: { status: st, subStatus: subId, confirmed: st === "set" ? m.confirmed : false } });
+  if (!m.leadId || !m.lead) return (m.clientName ? `הפגישה עם ${first}` : "הפגישה") + ` סומנה ״${subId && sub ? sub.name : MS[st].l}״`;
   const lead = m.lead;
   const names = (await getLists()).meeting;
-  const word = st === "held" ? "התקיימה" : st === "cancel" ? "בוטלה" : st === "set" ? "נקבעה מחדש" : `סומנה ״${names[st]}״`;
+  const shown = subId && sub ? sub.name : null;
+  const word = subId && sub ? `סומנה ״${sub.name}״` : st === "held" ? "התקיימה" : st === "cancel" ? "בוטלה" : st === "set" ? "נקבעה מחדש" : `סומנה ״${names[st]}״`;
   await addActivity(tx, rec, lead.id, { kind: "meeting", text: `הפגישה של ${meetingWhen(m.startAt)} ${word}`, userId: by.id });
   // the reminder from the earlier outcome no longer applies (a reversed "held" or "cancel" leaves nothing behind)
   await voidAutoTasks(tx, rec, lead.id, ["follow", "resched"]);
-  if (lead.status === "won") return `הפגישה עם ${first} סומנה ״${MS[st].l}״. העסקה נשארת סגורה`;
+  if (lead.status === "won") return `הפגישה עם ${first} סומנה ״${shown ?? MS[st].l}״. העסקה נשארת סגורה`;
   if (st === "held") {
     await setLeadStatus(tx, rec, lead.id, "held", by.id, { auto: "עודכן אוטומטית מהפגישה" });
     let d = addDays(sod(new Date()), 3);
@@ -339,15 +359,15 @@ export async function setMeetingStatus(tx: Tx, rec: Recorder, meetingId: string,
     const due = at(d, 10);
     await addTask(tx, rec, { leadId: lead.id, userId: lead.ownerId ?? m.setById ?? by.id, title: `שיחת המשך עם ${lead.name} אחרי הפגישה`, dueAt: due, auto: "follow", createdById: by.id });
     await setLead(tx, rec, lead.id, { nextAt: due });
-    return `הפגישה עם ${first} סומנה ״התקיימה״. נוספה שיחת המשך בעוד 3 ימים`;
+    return `הפגישה עם ${first} סומנה ״${shown ?? "התקיימה"}״. נוספה שיחת המשך בעוד 3 ימים`;
   }
   if (st === "set") {
     await setLeadStatus(tx, rec, lead.id, "meet", by.id, { auto: "עודכן אוטומטית מהפגישה" });
     if (m.startAt > new Date()) await setLead(tx, rec, lead.id, { nextAt: m.startAt });
-    return `הפגישה עם ${first} חזרה ל״${MS.set.l}״`;
+    return `הפגישה עם ${first} חזרה ל״${shown ?? MS.set.l}״`;
   }
   // cancelled, no-show, or to be rescheduled: the meeting did not take place, so the lead needs a new date
-  const what = st === "cancel" ? `הפגישה עם ${first} בוטלה` : `הפגישה עם ${first} סומנה ״${names[st]}״`;
+  const what = shown ? `הפגישה עם ${first} סומנה ״${shown}״` : st === "cancel" ? `הפגישה עם ${first} בוטלה` : `הפגישה עם ${first} סומנה ״${names[st]}״`;
   if (lead.status === "lost") return what;
   const other = await tx.meeting.count({ where: { leadId: lead.id, id: { not: m.id }, status: "set", startAt: { gte: new Date() } } });
   if (!other) {
