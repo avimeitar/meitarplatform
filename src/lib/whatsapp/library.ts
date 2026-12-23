@@ -2,9 +2,10 @@
 // bringing in what changed at Meta, and deleting.
 import { prisma } from "@/lib/db";
 import { apiCreateTemplate, apiDeleteTemplate, apiEditTemplate, apiListTemplates, WaApiError } from "./api";
-import { WaUserError } from "./config";
+import { waConfig, WaUserError } from "./config";
 import { requireConfig } from "./chat";
 import { waErrorInfo } from "./errors";
+import { READY, type ReadyKey } from "./ready";
 import { checkTemplate, cleanContent, fromMeta, metaPayload, newTemplateName, rejectionText } from "./templates";
 
 type By = { id: string; name: string };
@@ -104,6 +105,38 @@ export async function syncTemplates(): Promise<{ added: number; changed: number 
   // deleted at Meta
   const gone = await prisma.waTemplate.updateMany({ where: { metaId: { not: null, notIn: [...seen] }, status: { not: "DELETED" } }, data: { status: "DELETED" } });
   return { added, changed: changed + gone.count };
+}
+
+/**
+ * Adds the ready-made templates that are missing (found by their name in the system), and, when the number is
+ * connected, submits the drafts among them to Meta as they stand (a draft someone already reworded keeps its words).
+ */
+export async function addReadyTemplates(by: By, keys: ReadyKey[]): Promise<{ ids: Partial<Record<ReadyKey, string>>; created: number; submitted: number; problems: string[] }> {
+  const ids: Partial<Record<ReadyKey, string>> = {};
+  const problems: string[] = [];
+  let created = 0;
+  let submitted = 0;
+  const connected = !!waConfig();
+  for (const k of keys) {
+    const c = READY[k];
+    let row = await prisma.waTemplate.findFirst({ where: { title: c.title, status: { notIn: ["DELETED", "PENDING_DELETION"] } }, orderBy: { createdAt: "asc" } });
+    if (!row) {
+      row = await prisma.waTemplate.create({
+        data: { title: c.title, category: c.category, headerKind: "none", header: null, body: c.body, footer: c.footer || null, buttons: c.buttons, examples: c.examples, name: newTemplateName(), createdById: by.id },
+      });
+      created++;
+    }
+    ids[k] = row.id;
+    if (connected && row.status === "DRAFT") {
+      try {
+        await saveTemplate(by, row.id, { title: row.title, category: row.category, headerKind: row.headerKind, header: row.header ?? "", body: row.body, footer: row.footer ?? "", buttons: row.buttons, examples: row.examples }, true);
+        submitted++;
+      } catch (e) {
+        problems.push(`${row.title}: ${e instanceof WaUserError ? e.userMessage : "לא הוגשה"}`);
+      }
+    }
+  }
+  return { ids, created, submitted, problems };
 }
 
 export async function deleteTemplate(id: string): Promise<void> {

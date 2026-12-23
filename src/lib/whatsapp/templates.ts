@@ -8,7 +8,9 @@ import { normalizePhone } from "@/lib/phone";
 
 export type TplCategory = "MARKETING" | "UTILITY";
 export type ButtonKind = "reply" | "optout" | "url" | "phone";
-export type TplButton = { kind: ButtonKind; text: string; url?: string; phone?: string };
+/** What a quick reply does when the client taps it, beyond showing in the conversation. */
+export type ButtonAct = "call" | "when" | "lost";
+export type TplButton = { kind: ButtonKind; text: string; url?: string; phone?: string; act?: ButtonAct };
 export type TplContent = {
   title: string;
   category: TplCategory;
@@ -40,6 +42,12 @@ export const BUTTON_LABEL: Record<ButtonKind, string> = { reply: "תשובה מ�
 
 /** The answer a client's tap on the removal button carries. */
 export const OPTOUT_PAYLOAD = "OPTOUT";
+
+/** Quick replies that do something: the client manager is asked to call now, the client picks when, or says it is no longer relevant. */
+export const BUTTON_ACTS: Record<ButtonAct, string> = { call: "בקשה שנתקשר עכשיו", when: "הלקוח בוחר מתי נוח שנחזור", lost: "כבר לא רלוונטי (הלקוח בוחר סיבה)" };
+export const isButtonAct = (x: unknown): x is ButtonAct => typeof x === "string" && Object.prototype.hasOwnProperty.call(BUTTON_ACTS, x);
+/** The answers taps carry: "ACT:call", and from the choices that follow, "ACT:at:<time>" and "ACT:why:<n>". */
+export const ACT_PREFIX = "ACT:";
 
 /** The fields the system fills in by itself, for each client. Any other name is filled in by hand when sending. */
 export const LEAD_FIELDS = [
@@ -102,7 +110,13 @@ export function cleanContent(raw: unknown): TplContent {
     const b = (x ?? {}) as Record<string, unknown>;
     const kind = (["reply", "optout", "url", "phone"] as const).find((k) => k === b.kind);
     if (!kind) continue;
-    buttons.push({ kind, text: oneLine(b.text, 40), ...(kind === "url" ? { url: oneLine(b.url, 2000) } : {}), ...(kind === "phone" ? { phone: oneLine(b.phone, 30) } : {}) });
+    buttons.push({
+      kind,
+      text: oneLine(b.text, 40),
+      ...(kind === "url" ? { url: oneLine(b.url, 2000) } : {}),
+      ...(kind === "phone" ? { phone: oneLine(b.phone, 30) } : {}),
+      ...(kind === "reply" && isButtonAct(b.act) ? { act: b.act } : {}),
+    });
   }
   const examples: Record<string, string> = {};
   const ex = (r.examples ?? {}) as Record<string, unknown>;
@@ -328,12 +342,13 @@ export function fillBody(body: string, values: Record<string, string>): string {
   return body.replace(FIELD_RE, (all, raw: string) => values[raw.trim()] ?? all);
 }
 
-/** What is sent with a template: the words for its places, and the answer the removal button carries. */
+/** What is sent with a template: the words for its places, and the answers the removal button and the acting quick replies carry. */
 export function sendComponents(t: { buttons: TplButton[] }, params: string[]) {
   const components: Record<string, unknown>[] = [];
   if (params.length) components.push({ type: "body", parameters: params.map((text) => ({ type: "text", text })) });
   orderButtons(t.buttons).forEach((b, i) => {
-    if (b.kind === "optout") components.push({ type: "button", sub_type: "quick_reply", index: String(i), parameters: [{ type: "payload", payload: OPTOUT_PAYLOAD }] });
+    const payload = b.kind === "optout" ? OPTOUT_PAYLOAD : b.kind === "reply" && b.act ? ACT_PREFIX + b.act : null;
+    if (payload) components.push({ type: "button", sub_type: "quick_reply", index: String(i), parameters: [{ type: "payload", payload }] });
   });
   return components;
 }

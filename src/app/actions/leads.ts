@@ -12,6 +12,7 @@ import * as crm from "@/lib/crm/service";
 import { prisma } from "@/lib/db";
 import { normalizePhone } from "@/lib/phone";
 import { leadScope } from "@/lib/crm/views";
+import { stopFlow } from "@/lib/flows";
 import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
 import { defaultMeetingHost } from "@/lib/settings";
 import { withUndo } from "@/lib/undo";
@@ -363,6 +364,18 @@ export async function logWhatsAppAction(leadId: string, text: string, file?: str
     );
     refresh();
     return { message: `נפתח וואטסאפ עם ההודעה ל${lead.name.split(/\s+/)[0]}. ההודעה נרשמה בכרטיס`, undoId };
+  });
+}
+
+/** Stops the automatic WhatsApp messages to a client who didn't answer, from the card. */
+export async function stopFlowAction(leadId: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("leads.edit");
+    const lead = await leadFor(u, leadId);
+    if (!(await stopFlow(lead.id, "manual", { byId: u.id }))) throw new ActionError("אין הודעות אוטומטיות פעילות ללקוח הזה");
+    await prisma.activity.create({ data: { leadId: lead.id, kind: "status", text: "ההודעות האוטומטיות בוואטסאפ נעצרו", userId: u.id } });
+    refresh();
+    return { message: "ההודעות האוטומטיות ללקוח נעצרו" };
   });
 }
 

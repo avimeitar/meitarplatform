@@ -107,6 +107,30 @@ export async function apiSendText(cfg: WaConfig, to: string, text: string, reply
   return id;
 }
 
+/** Choices the client answers with one tap, inside the 24 hours: up to 3 buttons, or a list of up to 10. */
+export type Interactive =
+  | { type: "button"; body: string; buttons: { id: string; title: string }[] }
+  | { type: "list"; body: string; button: string; rows: { id: string; title: string }[] };
+
+export async function apiSendInteractive(cfg: WaConfig, to: string, x: Interactive): Promise<string> {
+  if (cfg.fake) {
+    const id = fakeId();
+    fakeStatuses(id, to);
+    return id;
+  }
+  const action =
+    x.type === "button"
+      ? { buttons: x.buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id, title: b.title.slice(0, 20) } })) }
+      : { button: x.button.slice(0, 20), sections: [{ title: x.button.slice(0, 24), rows: x.rows.slice(0, 10).map((r) => ({ id: r.id, title: r.title.slice(0, 24) })) }] };
+  const r = await call<{ messages?: { id: string }[] }>(cfg, `${cfg.phoneId}/messages`, {
+    method: "POST",
+    body: { messaging_product: "whatsapp", recipient_type: "individual", to, type: "interactive", interactive: { type: x.type, body: { text: x.body }, action } },
+  });
+  const id = r.messages?.[0]?.id;
+  if (!id) throw new WaApiError("Meta did not return a message id", 131000);
+  return id;
+}
+
 /** Blue ticks for the client: their message was read. */
 export async function apiMarkRead(cfg: WaConfig, waId: string): Promise<void> {
   if (cfg.fake) return;

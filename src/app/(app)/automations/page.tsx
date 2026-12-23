@@ -7,7 +7,8 @@ import { prisma } from "@/lib/db";
 import { isManagement, requirePageUser } from "@/lib/session";
 import { waConfig } from "@/lib/whatsapp/config";
 import { getRules, hoursText } from "@/lib/whatsapp/rules";
-import { AutoCard, CapiForm } from "./AutoTools";
+import { READY, READY_NO_ANSWER } from "@/lib/whatsapp/ready";
+import { AutoCard, CapiForm, FlowCard } from "./AutoTools";
 
 export const metadata = { title: "אוטומציות" };
 
@@ -20,17 +21,34 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
   const now = new Date();
   const week = new Date(now.getTime() - 7 * DAY);
   const filter = sp.k && (sp.k in KIND_LABEL) ? sp.k : null;
-  const [cfg, capi, rules, templates, counts, runs] = await Promise.all([
+  const [cfg, capi, rules, templates, counts, runs, flowWeek, running] = await Promise.all([
     getAutoConfig(),
     getCapi(),
     getRules(),
     prisma.waTemplate.findMany({ where: { status: "APPROVED" }, orderBy: { title: "asc" }, select: { id: true, title: true, category: true, body: true } }),
     prisma.automationRun.groupBy({ by: ["kind", "status"], where: { createdAt: { gte: week } }, _count: { _all: true } }),
     prisma.automationRun.findMany({ where: filter ? { kind: filter } : {}, orderBy: { createdAt: "desc" }, take: 60 }),
+    prisma.leadFlow.findMany({ where: { kind: "noAnswer", OR: [{ startedAt: { gte: week } }, { updatedAt: { gte: week } }] }, select: { startedAt: true, status: true, stopWhy: true, stoppedAt: true, updatedAt: true } }),
+    prisma.leadFlow.count({ where: { kind: "noAnswer", status: "ACTIVE" } }),
   ]);
   const leadIds = [...new Set(runs.map((r) => r.leadId).filter((x): x is string => !!x))];
   const names = new Map((await prisma.lead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true } })).map((l) => [l.id, l.name]));
   const count = (kind: string, status: string) => counts.find((c) => c.kind === kind && c.status === status)?._count._all ?? 0;
+  // the messages to a client who didn't answer: each step's template (also one Meta hasn't approved yet), and the week
+  const naIds = cfg.noAnswer.steps.filter((x): x is string => !!x);
+  const naTpls = naIds.length ? await prisma.waTemplate.findMany({ where: { id: { in: naIds } }, select: { id: true, title: true, status: true } }) : [];
+  const naSteps = cfg.noAnswer.steps.map((id) => (id ? (naTpls.find((t) => t.id === id) ?? null) : null));
+  const readyTitles = READY_NO_ANSWER.map((k) => READY[k].title);
+  const haveReady = await prisma.waTemplate.count({ where: { title: { in: readyTitles }, status: { notIn: ["DELETED", "PENDING_DELETION"] } } });
+  const inWeek = (d: Date | null) => !!d && d >= week;
+  const flowStats = {
+    sent: count("noAnswer", "SENT"),
+    started: flowWeek.filter((f) => inWeek(f.startedAt)).length,
+    running,
+    reached: flowWeek.filter((f) => inWeek(f.stoppedAt) && ["answered", "replied", "meeting", "status"].includes(f.stopWhy ?? "")).length,
+    done: flowWeek.filter((f) => f.status === "DONE" && inWeek(f.updatedAt)).length,
+    failed: flowWeek.filter((f) => inWeek(f.stoppedAt) && (f.stopWhy === "failed" || f.stopWhy === "template")).length,
+  };
   const wa = waConfig();
 
   return (
@@ -46,8 +64,21 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
       {wa?.fake && <p className="auto-warn">הוואטסאפ במצב בדיקה: ההודעות נרשמות בשיחות אבל לא יוצאות באמת.</p>}
 
       <div className="auto-grid">
-        {AUTO_KEYS.map((k) => (
-          <AutoCard
+        {AUTO_KEYS.map((k) =>
+          k === "noAnswer" ? (
+            <FlowCard
+              key={k}
+              title={AUTOS[k].title}
+              when={AUTOS[k].when}
+              hint={AUTOS[k].hint ?? ""}
+              on={cfg[k].on}
+              steps={naSteps}
+              templates={templates}
+              canAddReady={haveReady < readyTitles.length || naSteps.some((s) => !s)}
+              week={flowStats}
+            />
+          ) : (
+            <AutoCard
             key={k}
             k={k}
             title={AUTOS[k].title}
@@ -57,8 +88,9 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
             state={{ on: cfg[k].on, templateId: cfg[k].templateId }}
             templates={templates}
             week={{ sent: count(k, "SENT"), failed: count(k, "FAILED"), skipped: count(k, "SKIPPED") }}
-          />
-        ))}
+            />
+          ),
+        )}
       </div>
       <p className="muted auto-note">הודעות שאינן על פגישה יוצאות רק {hoursText(rules)} (משנים בהגדרות הוואטסאפ). אישור פגישה ותזכורת שעתיים לפני יוצאים בכל שעה. תבנית שיווקית נשלחת רק ללקוח שאישר לקבל הודעות ולא ביקש הסרה.</p>
 

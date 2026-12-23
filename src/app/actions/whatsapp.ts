@@ -7,7 +7,8 @@ import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { chatScope, leadScope } from "@/lib/crm/views";
 import { formatPhone, normalizePhone, waDigits } from "@/lib/phone";
-import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
+import { getAutoConfig, setAuto } from "@/lib/automations";
+import { ActionError, can, isManagement, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
 import { apiSendTemplate, apiSubscribeApp, WaApiError } from "@/lib/whatsapp/api";
 import {
   CANCEL_MS,
@@ -29,7 +30,8 @@ import { chatFor, markChatRead, requireConfig, sendChatTemplate, sendChatText } 
 import { waConfig } from "@/lib/whatsapp/config";
 import { waErrorInfo } from "@/lib/whatsapp/errors";
 import { fakeIncoming } from "@/lib/whatsapp/inbound";
-import { deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
+import { addReadyTemplates, deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
+import { READY_NO_ANSWER } from "@/lib/whatsapp/ready";
 import { clearOptOut, setConsent, setOptOut } from "@/lib/whatsapp/optout";
 import { cleanRules, saveRules } from "@/lib/whatsapp/rules";
 
@@ -151,6 +153,25 @@ export async function deleteTemplateAction(templateId: string): Promise<ActionRe
     await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.template_delete", targetType: "waTemplate", targetId: t.id, targetName: t.title, ip: await requestIp() });
     refresh();
     return { message: `התבנית ״${t.title}״ נמחקה` };
+  });
+}
+
+/** The three messages to a client who didn't answer, ready-made: added as drafts, and submitted to Meta when the number is connected. */
+export async function addReadyTemplatesAction(): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.templates");
+    const r = await addReadyTemplates(by(u), READY_NO_ANSWER);
+    // the automation's steps take them where none was chosen yet (it stays off until someone turns it on)
+    if (isManagement(u)) {
+      const s = (await getAutoConfig()).noAnswer;
+      const steps = READY_NO_ANSWER.map((k, i) => s.steps[i] ?? r.ids[k] ?? null);
+      if (steps.some((x, i) => x !== s.steps[i])) await setAuto("noAnswer", { on: s.on, templateId: steps[0], steps });
+    }
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.ready_templates", meta: { created: r.created, submitted: r.submitted }, ip: await requestIp() });
+    refresh();
+    const made = r.created ? (r.created === 1 ? "נוספה תבנית אחת" : `נוספו ${r.created} תבניות`) : "התבניות כבר קיימות";
+    if (r.problems.length) return { message: `${made}. ${r.problems[0]}` };
+    return { message: r.submitted ? `${made} והוגשו לאישור Meta` : waConfig() ? made : `${made} כטיוטות. הן יוגשו לאישור Meta כשהמספר העסקי יחובר` };
   });
 }
 

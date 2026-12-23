@@ -1414,3 +1414,10 @@ a.cev,a.mev{text-decoration:none}
 .set-add:has(.sel){max-width:none;flex-wrap:wrap}
 .mstates-x{margin-top:8px}
 .mc-car{width:100%;max-width:200px;height:34px;padding:0 10px;border:1px solid var(--field-line);border-radius:8px;background:var(--surface);text-align:start}
+/* the automatic messages to a client who didn't answer: on the card, and their card on the automations screen */
+.flow-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--wa-50);border:1px solid #BFE5CC;color:var(--ink);font-size:var(--fs-1)}
+.flow-strip svg{flex:none;color:var(--wa)}
+.flow-strip span{flex:1 1 260px;min-width:0}
+.auto-card.auto-flow{grid-column:1/-1}
+.auto-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.auto-steps li{min-width:0}

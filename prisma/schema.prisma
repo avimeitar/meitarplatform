@@ -222,6 +222,7 @@ model Lead {
   score       LeadScore?
   waChat      WaChat?
   broadcasts  BroadcastRecipient[]
+  flows       LeadFlow[]
 
   @@index([status])
   @@index([ownerId])
@@ -313,7 +314,7 @@ model Task {
   dueAt       DateTime
   done        Boolean   @default(false)
   doneAt      DateTime?
-  auto        String? // retry | callback | resched
+  auto        String? // retry | callback | resched | callnow (asked on WhatsApp) | closecheck (whether to close the client)
   voided      Boolean   @default(false)
   /// open | progress. Done and cancelled come from done and voided (cancelled = closed without being done).
   status      String    @default("open")
@@ -888,3 +889,35 @@ model TaxCost {
 
   @@unique([campaign, month])
 }
+
+/// Messages that go out by themselves to one client, step after step: today the messages to a client who didn't
+/// answer the phone. One run per client at a time; it stops by itself when the client answers, writes, books a meeting
+/// or changes status, and an agent can stop it from the card.
+model LeadFlow {
+  id          String    @id @default(cuid())
+  leadId      String
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// noAnswer
+  kind        String
+  /// ACTIVE | DONE (every step went out) | STOPPED
+  status      String    @default("ACTIVE")
+  /// the steps that went out so far (0 before the first)
+  step        Int       @default(0)
+  /// when the next step is due
+  nextAt      DateTime?
+  /// what started it: the missed call
+  startedAt   DateTime
+  /// answered | replied | meeting | status | optout | manual | failed | template
+  stopWhy     String?
+  /// more about why it stopped, in words
+  stopNote    String?
+  stoppedAt   DateTime?
+  stoppedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([leadId, kind, startedAt])
+  @@index([status, nextAt])
+  @@index([leadId, kind])
+}
+
