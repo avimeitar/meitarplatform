@@ -1,4 +1,5 @@
 // Read models for the screens: everything returned here is plain JSON (dates as ISO strings).
+import { confirmedSoon } from "./confirm";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
@@ -11,7 +12,7 @@ const RECENT_DONE_MS = 15 * 60_000;
 
 export type AgendaItem = { id: string; leadId: string | null; leadName: string; projectName: string; startAt: string; place: string; status: string; sub: string | null; confirmed: boolean; hostName: string | null };
 export type TaskRow = { id: string; title: string; dueAt: string; done: boolean; state: TaskState; leadId: string | null; leadName: string | null; userName: string | null };
-export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; sub: string | null; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number };
+export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; sub: string | null; conf: string | null; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number };
 
 export function leadScope(u: CurrentUser): Prisma.LeadWhereInput {
   return can(u, "leads.view_all") ? {} : { ownerId: u.id };
@@ -48,14 +49,18 @@ export async function queueRows(userId: string): Promise<QueueRow[]> {
   if (!q.length) return [];
   const leads = await prisma.lead.findMany({
     where: { id: { in: q.map((x) => x.leadId) } },
-    include: { project: { select: { name: true } }, activities: { where: { kind: "wa" }, orderBy: { createdAt: "desc" }, take: 1, select: { text: true } } },
+    include: {
+      project: { select: { name: true } },
+      activities: { where: { kind: "wa" }, orderBy: { createdAt: "desc" }, take: 1, select: { text: true } },
+      meetings: { where: confirmedSoon(), orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
+    },
   });
   const byId = new Map(leads.map((l) => [l.id, l]));
   const rows: QueueRow[] = [];
   for (const x of q) {
     const l = byId.get(x.leadId);
     if (!l) continue;
-    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, sub: l.subStatus, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities[0]?.text ?? null, attempts: l.attempts });
+    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, sub: l.subStatus, conf: l.meetings[0]?.startAt.toISOString() ?? null, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities[0]?.text ?? null, attempts: l.attempts });
   }
   return rows;
 }

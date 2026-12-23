@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { addNoteAction, addTaskAction, assignLeadAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
+import { addNoteAction, addTaskAction, assignLeadAction, confirmMeetingAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
+import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import { setConsentAction, setOptOutAction } from "@/app/actions/whatsapp";
 import { Icon, type IconName } from "@/components/Icon";
 import { useLists } from "@/components/ShellData";
@@ -65,6 +66,11 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
   const toast = useToast();
   const { reasons, leadExtra } = useLists();
   const extra = extraOf(lead.status, lead.sub, leadExtra);
+  // meetings today and tomorrow: "מאושר להיום" / "מאושר למחר" confirms them
+  const soon = lead.meetings
+    .filter((m) => m.status === "set" && confDay(m.startAt, new Date(lead.renderedAt)))
+    .sort((a, b) => a.startAt.localeCompare(b.startAt));
+  const confirmedSoon = soon.find((m) => m.confirmed);
   const [lostOpen, setLostOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("note");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -186,6 +192,22 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
                 {/* already "אין מענה": the button logs one more try, and says so */}
                 {on && s === "noans" ? "עוד ניסיון בלי מענה" : ST[s].l}
                 {on && s === "lost" && lead.lostReason && !extra ? `: ${lead.lostReason}` : ""}
+              </button>
+            );
+          })}
+          {soon.map((m) => {
+            const day = confDay(m.startAt, new Date(lead.renderedAt))!;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                className={"exit " + (m.confirmed ? "on m-ok" : "")}
+                aria-pressed={m.confirmed}
+                disabled={!perms.edit || !m.canEdit}
+                title={m.confirmed ? "לחיצה מבטלת את אישור ההגעה" : `אישור הגעה לפגישה ב-${fT(new Date(m.startAt))}`}
+                onClick={() => runner(confirmMeetingAction(m.id, !m.confirmed))}
+              >
+                {CONF_LABEL[day]}
               </button>
             );
           })}
@@ -419,7 +441,7 @@ function Details({ lead, projects, people, perms }: { lead: LeadCardData; projec
         </dd>
         <dt>סטטוס</dt>
         <dd>
-          <StatusPill status={lead.status} sub={lead.sub} />
+          <StatusPill status={lead.status} sub={lead.sub} conf={lead.meetings.find((m) => m.status === "set" && m.confirmed && confDay(m.startAt, new Date(lead.renderedAt)))?.startAt ?? null} />
         </dd>
         <dt>מנהל לקוח</dt>
         <dd>

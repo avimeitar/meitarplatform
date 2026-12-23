@@ -5,19 +5,26 @@ import { Icon, type IconName } from "@/components/Icon";
 import { useLists } from "@/components/ShellData";
 import { useRunner } from "@/components/ui/useRunner";
 import { MEETING_STATE_ORDER, MEETING_STATES, meetingState, type MeetingState } from "@/lib/crm/constants";
+import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import { extraOf, extraValue, type ExtraStatus } from "@/lib/crm/extraStatus";
 
-type M = { id: string; status: string; confirmed: boolean; sub?: string | null };
+type M = { id: string; status: string; confirmed: boolean; sub?: string | null; startAt?: string | null };
+
+/** The name of a state; "אושרה הגעה" says the day when the meeting is today or tomorrow. */
+function stateName(names: Record<MeetingState, string>, s: MeetingState, startAt?: string | null): string {
+  const c = s === "confirmed" ? confDay(startAt) : null;
+  return c ? CONF_LABEL[c] : names[s];
+}
 
 const cls = (x: ExtraStatus) => MEETING_STATES[x.base as MeetingState]?.c ?? "";
 const icon = (x: ExtraStatus) => (MEETING_STATES[x.base as MeetingState]?.icon ?? "cal") as IconName;
 
 /** The meeting's status as a pill (read only). An added status shows by its name, in its built-in one's colour. */
-export function MeetingStatePill({ status, confirmed, sub }: Omit<M, "id">) {
+export function MeetingStatePill({ status, confirmed, sub, startAt }: Omit<M, "id">) {
   const { meeting: names, meetingExtra } = useLists();
   const x = extraOf(status, sub, meetingExtra);
   const st = meetingState({ status, confirmed });
-  return <span className={"st-pill " + (x ? cls(x) : MEETING_STATES[st].c)}>{x?.name ?? names[st]}</span>;
+  return <span className={"st-pill " + (x ? cls(x) : MEETING_STATES[st].c)}>{x?.name ?? stateName(names, st, startAt)}</span>;
 }
 
 /** A compact choice of the states, for rows in a list. */
@@ -34,7 +41,7 @@ export function MeetingStateSelect({ m, disabled }: { m: M; disabled?: boolean }
       <select value={value} disabled={disabled} onChange={(e) => e.target.value !== value && runner(meetingStateAction(m.id, e.target.value))}>
         {MEETING_STATE_ORDER.map((s) => (
           <option key={s} value={s}>
-            {names[s]}
+            {stateName(names, s, m.startAt)}
           </option>
         ))}
         {meetingExtra.length > 0 && (
@@ -76,7 +83,7 @@ export function MeetingStateButtons({ m, disabled, onChange }: { m: M; disabled?
               }}
             >
               <Icon name={MEETING_STATES[s].icon as IconName} />
-              {names[s]}
+              {stateName(names, s, m.startAt)}
             </button>
           );
         })}
