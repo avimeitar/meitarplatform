@@ -876,6 +876,8 @@ model TaxCost {
   campaign  String
   month     String
   amount    Int
+  /// "manual" (typed on the costs screen) or "meta" (pulled from the ad account, and pulled again over it)
+  source    String   @default("manual")
   updatedAt DateTime @updatedAt
 
   @@unique([campaign, month])

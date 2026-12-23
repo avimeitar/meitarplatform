@@ -1017,3 +1017,89 @@ d("tax refunds on a real database", () => {
     expect(await tax.taxKeyMatches(null)).toBe(false);
   });
 });
+
+d("tax refunds: costs from the ad account on Facebook", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  const real = globalThis.fetch;
+  const calls: string[] = [];
+  let insights: { campaign_name: string; spend: string; date_start: string }[] = [];
+  let fail: { code: number; message: string } | null = null;
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "TaxCost" CASCADE');
+    await prisma.setting.deleteMany({ where: { key: "tax.meta" } });
+    globalThis.fetch = (async (input: string | URL) => {
+      const u = new URL(String(input));
+      calls.push(u.pathname + "?" + u.searchParams.toString());
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      if (fail) return json({ error: fail }, 400);
+      if (u.pathname.endsWith("/me/adaccounts")) return json({ data: [{ account_id: "111", name: "נדל״ן", currency: "ILS", account_status: 1 }, { account_id: "222", name: "החזרי מס", currency: "ILS", account_status: 1 }] });
+      if (u.pathname.endsWith("/act_222/insights")) return json({ data: insights });
+      return json({ error: { message: "unknown", code: 100 } }, 400);
+    }) as typeof fetch;
+  });
+  afterAll(async () => {
+    globalThis.fetch = real;
+    await prisma?.$disconnect();
+  });
+
+  it("connects with a token, pulls a year at first and two months after, and leaves typed costs alone", async () => {
+    const m = await import("@/lib/taxMeta");
+    const tax = await import("@/lib/tax");
+    await expect(m.setTaxMetaToken("short")).rejects.toThrow();
+    const accounts = await m.setTaxMetaToken("EAAB" + "x".repeat(40));
+    expect(accounts.map((a) => a.id)).toEqual(["111", "222"]);
+    // the token is kept sealed
+    const raw = JSON.stringify((await prisma.setting.findUniqueOrThrow({ where: { key: "tax.meta" } })).value);
+    expect(raw).not.toContain("EAAB");
+    await expect(m.setTaxMetaAccount("999")).rejects.toThrow();
+    await m.setTaxMetaAccount("222");
+
+    await tax.setTaxCost("ידני", "2026-12", 300);
+    insights = [
+      { campaign_name: "שכירים", spend: "1234.56", date_start: "2026-12-01" },
+      { campaign_name: "פנסיונרים", spend: "400.2", date_start: "2026-12-01" },
+      { campaign_name: "שכירים", spend: "999", date_start: "2026-03-01" },
+    ];
+    const now = new Date(2026, 11, 23, 12, 0);
+    const r1 = await m.syncTaxMeta(now);
+    expect(r1.months).toHaveLength(12);
+    expect(calls.at(-1)).toContain("2026-01-01");
+    expect(calls.at(-1)).toContain("level=campaign");
+    const dec = await prisma.taxCost.findMany({ where: { month: "2026-12" }, orderBy: { campaign: "asc" } });
+    expect(dec.map((c) => [c.campaign, c.amount, c.source])).toEqual([
+      ["ידני", 300, "manual"],
+      ["פנסיונרים", 400, "meta"],
+      ["שכירים", 1235, "meta"],
+    ]);
+    expect((await prisma.taxCost.findUniqueOrThrow({ where: { campaign_month: { campaign: "שכירים", month: "2026-03" } } })).amount).toBe(999);
+
+    // later: only this month and the one before; a campaign Facebook no longer reports goes, March stays
+    insights = [{ campaign_name: "שכירים", spend: "1500", date_start: "2026-12-01" }];
+    const r2 = await m.syncTaxMeta(new Date(2026, 11, 23, 13, 0));
+    expect(r2.months).toEqual(["2026-11", "2026-12"]);
+    expect(calls.at(-1)).toContain("2026-11-01");
+    const dec2 = await prisma.taxCost.findMany({ where: { month: "2026-12" }, orderBy: { campaign: "asc" } });
+    expect(dec2.map((c) => [c.campaign, c.amount])).toEqual([["ידני", 300], ["שכירים", 1500]]);
+    expect(await prisma.taxCost.count({ where: { month: "2026-03" } })).toBe(1);
+
+    // the report uses them
+    expect((await tax.taxReport("2026-12", now)).lines.find((l) => l.campaign === "שכירים")?.cost).toBe(1500);
+  });
+
+  it("a failure is kept and shown, and opening the pages does not ask Facebook again right away", async () => {
+    const m = await import("@/lib/taxMeta");
+    fail = { code: 190, message: "Error validating access token" };
+    const n = calls.length;
+    await m.syncTaxMetaIfStale(new Date(2026, 11, 23, 14, 0));
+    expect(calls.length).toBe(n + 1);
+    expect((await m.taxMetaState()).error).toMatch(/מפתח/);
+    await m.syncTaxMetaIfStale(new Date(2026, 11, 23, 14, 10));
+    expect(calls.length).toBe(n + 1);
+    fail = null;
+    await m.syncTaxMetaIfStale(new Date(2026, 11, 23, 14, 45));
+    expect(calls.length).toBe(n + 2);
+    expect((await m.taxMetaState()).error).toBeNull();
+  });
+});
