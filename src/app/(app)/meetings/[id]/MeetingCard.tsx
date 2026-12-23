@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { logWhatsAppAction, updateMeetingAction } from "@/app/actions/leads";
 import { Icon } from "@/components/Icon";
 import { MeetingStateButtons, MeetingStatePill } from "@/components/crm/MeetingState";
@@ -245,7 +245,14 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
 /** The meeting's description: what it is about, what to prepare, anything worth knowing. */
 function Description({ id, note, canEdit }: { id: string; note: string; canEdit: boolean }) {
   const runner = useRunner();
+  // what is typed and not saved yet is kept in the browser, so a refresh (or a failed save) doesn't lose it
+  const draftKey = `meeting-note:${id}`;
   const [text, setText] = useState(note);
+  useEffect(() => {
+    const d = localStorage.getItem(draftKey);
+    if (d && d.trim() !== note.trim()) setText(d);
+    else localStorage.removeItem(draftKey);
+  }, [draftKey, note]);
   const [busy, setBusy] = useState(false);
   const changed = text.trim() !== note.trim();
   return (
@@ -258,7 +265,10 @@ function Description({ id, note, canEdit }: { id: string; note: string; canEdit:
           <label className="sr" htmlFor="mc-note">
             תיאור הפגישה
           </label>
-          <textarea id="mc-note" value={text} maxLength={8000} placeholder="על מה הפגישה, מה להכין, מה חשוב לדעת" onChange={(e) => setText(e.target.value)} />
+          <textarea id="mc-note" value={text} maxLength={8000} placeholder="על מה הפגישה, מה להכין, מה חשוב לדעת" onChange={(e) => {
+              setText(e.target.value);
+              localStorage.setItem(draftKey, e.target.value);
+            }} />
           <div className="row-end">
             <button
               type="button"
@@ -266,8 +276,9 @@ function Description({ id, note, canEdit }: { id: string; note: string; canEdit:
               disabled={!changed || busy}
               onClick={async () => {
                 setBusy(true);
-                await runner(updateMeetingAction(id, { note: text }));
+                const r = await runner(updateMeetingAction(id, { note: text }));
                 setBusy(false);
+                if (r.ok) localStorage.removeItem(draftKey);
               }}
             >
               {busy ? "שומרים…" : "שמירת התיאור"}
