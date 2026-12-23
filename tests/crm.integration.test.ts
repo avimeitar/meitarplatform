@@ -1336,3 +1336,97 @@ d("the messages to a client who didn't answer, on a real database", () => {
     expect(await prisma.leadFlow.count({ where: { leadId: met.id } })).toBe(0);
   });
 });
+
+d("a number that works in the WhatsApp app too, and the log of deliveries, on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  let inbound: typeof import("@/lib/whatsapp/inbound");
+  const env = { ...process.env };
+  const change = (field: string, value: Record<string, unknown>) => ({ object: "whatsapp_business_account", entry: [{ changes: [{ field, value }] }] });
+  const ts = () => String(Math.floor(Date.now() / 1000));
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    // a real number's settings (nothing here calls Meta): deliveries about another number are left alone
+    process.env.WHATSAPP_FAKE = "0";
+    process.env.WHATSAPP_TOKEN = "test-token";
+    process.env.WHATSAPP_PHONE_NUMBER_ID = "1024669384070249";
+    process.env.WHATSAPP_BUSINESS_ACCOUNT_ID = "1402797924469084";
+    ({ prisma } = await import("@/lib/db"));
+    inbound = await import("@/lib/whatsapp/inbound");
+    await prisma.$executeRawUnsafe('TRUNCATE "LeadFlow", "WaMessage", "WaChat", "Lead", "Activity", "Setting" CASCADE');
+  });
+  afterAll(() => {
+    for (const k of ["WHATSAPP_FAKE", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_BUSINESS_ACCOUNT_ID"]) {
+      if (env[k] === undefined) delete process.env[k];
+      else process.env[k] = env[k];
+    }
+  });
+
+  it("a client's message to our number is taken and noted; one to another number of the app is left alone", async () => {
+    const ours = change("messages", { metadata: { phone_number_id: "1024669384070249" }, contacts: [{ wa_id: "972501117001", profile: { name: "גלית" } }], messages: [{ from: "972501117001", id: "wamid.CO1", timestamp: ts(), type: "text", text: { body: "שלום" } }] });
+    const note = inbound.newNote();
+    expect(await inbound.takeDelivery(ours, note)).toBe(0);
+    expect(note).toMatchObject({ fields: ["messages"], messages: 1, skipped: [], errors: [] });
+    expect(await prisma.waMessage.count({ where: { waId: "wamid.CO1" } })).toBe(1);
+    expect((await prisma.waChat.findFirstOrThrow({ where: { phone: "+972501117001" } })).listed).toBe(true);
+
+    const other = change("messages", { metadata: { phone_number_id: "1517683844764395" }, messages: [{ from: "972501117002", id: "wamid.CO2", timestamp: ts(), type: "text", text: { body: "בדיקה" } }] });
+    const n2 = inbound.newNote();
+    await inbound.takeDelivery(other, n2);
+    expect(n2.skipped[0]).toContain("מספר אחר");
+    expect(await prisma.waMessage.count({ where: { waId: "wamid.CO2" } })).toBe(0);
+
+    // a client who hides the number: noted, not taken
+    const hidden = inbound.newNote();
+    await inbound.takeDelivery(change("messages", { metadata: { phone_number_id: "1024669384070249" }, messages: [{ id: "wamid.CO3", timestamp: ts(), type: "text", text: { body: "היי" } }] }), hidden);
+    expect(hidden.skipped).toEqual(["הודעה מלקוח שמסתיר את מספר הטלפון"]);
+  });
+
+  it("a message sent from the app on the phone joins the client's conversation as sent from the app, and stops the automatic messages", async () => {
+    const lead = await prisma.lead.create({ data: { name: "גלית לוי", phone: "+972501117010", source: "פייסבוק", status: "process" } });
+    await prisma.leadFlow.create({ data: { leadId: lead.id, kind: "noAnswer", startedAt: new Date(Date.now() - 3600_000), step: 1 } });
+    const note = inbound.newNote();
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117010", id: "wamid.EC1", timestamp: ts(), type: "text", text: { body: "היי גלית, מתי נוח לדבר?" } }] }), note);
+    expect(note.echoes).toBe(1);
+    const m = await prisma.waMessage.findUniqueOrThrow({ where: { waId: "wamid.EC1" } });
+    expect([m.direction, m.via, m.text, m.userId]).toEqual(["out", "app", "היי גלית, מתי נוח לדבר?", null]);
+    const chat = await prisma.waChat.findUniqueOrThrow({ where: { id: m.chatId } });
+    expect([chat.leadId, chat.listed, chat.unread, chat.lastInAt]).toEqual([lead.id, true, 0, null]);
+    expect((await prisma.activity.findFirstOrThrow({ where: { leadId: lead.id, kind: "wa" } })).auto).toBe("נשלח מאפליקציית וואטסאפ בטלפון");
+    expect((await prisma.leadFlow.findFirstOrThrow({ where: { leadId: lead.id } })).stopWhy).toBe("app");
+
+    // edited, then deleted in the app
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117010", id: "wamid.EC2", timestamp: ts(), type: "edit", edit: { original_message_id: "wamid.EC1", message: { type: "text", text: { body: "היי גלית, מתי נוח לך לדבר?" } } } }] }));
+    expect((await prisma.waMessage.findUniqueOrThrow({ where: { waId: "wamid.EC1" } })).text).toBe("היי גלית, מתי נוח לך לדבר?");
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117010", id: "wamid.EC3", timestamp: ts(), type: "revoke", revoke: { original_message_id: "wamid.EC1" } }] }));
+    expect((await prisma.waMessage.findUniqueOrThrow({ where: { waId: "wamid.EC1" } })).text).toBe("ההודעה נמחקה באפליקציה");
+
+    // to a number that is not a client: kept, but no client is made and the conversation is not listed
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117099", id: "wamid.EC4", timestamp: ts(), type: "text", text: { body: "אני בדרך" } }] }));
+    expect(await prisma.lead.count({ where: { phone: "+972501117099" } })).toBe(0);
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501117099" } })).listed).toBe(false);
+  });
+
+  it("Meta's word that it disconnected the number is kept, and the log keeps the last 30 deliveries", async () => {
+    await inbound.takeDelivery(change("account_update", { event: "PARTNER_REMOVED", reason: "PRIMARY_INACTIVITY" }));
+    const acc = (await prisma.setting.findUniqueOrThrow({ where: { key: inbound.ACCOUNT_KEY } })).value as { event: string; reason: string };
+    expect([acc.event, acc.reason]).toEqual(["PARTNER_REMOVED", "PRIMARY_INACTIVITY"]);
+    for (let i = 0; i < 32; i++) await inbound.logDelivery({ ...inbound.newNote(), statuses: i });
+    const log = (await prisma.setting.findUniqueOrThrow({ where: { key: inbound.HOOK_LOG_KEY } })).value as { statuses: number }[];
+    expect(log).toHaveLength(30);
+    expect(log[0].statuses).toBe(31);
+  });
+
+  it("deliveries with a signature that doesn't match are counted, writing at most once a minute", async () => {
+    const t0 = Date.now() + 30 * 86400_000;
+    const count = async () => ((await prisma.setting.findUnique({ where: { key: inbound.BAD_SIG_KEY } }))?.value as { count?: number } | undefined)?.count ?? 0;
+    const before = await count();
+    await inbound.noteBadSignature(t0);
+    expect(await count()).toBe(before + 1);
+    await inbound.noteBadSignature(t0 + 1_000);
+    await inbound.noteBadSignature(t0 + 2_000);
+    expect(await count()).toBe(before + 1);
+    await inbound.noteBadSignature(t0 + 61_000);
+    expect(await count()).toBe(before + 4);
+  });
+});

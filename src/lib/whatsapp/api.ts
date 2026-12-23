@@ -160,6 +160,23 @@ export async function apiSubscribeApp(cfg: WaConfig): Promise<void> {
   await call<{ success?: boolean }>(cfg, `${cfg.wabaId}/subscribed_apps`, { method: "POST" });
 }
 
+/**
+ * Where Meta sends this number's updates: an address set for the number itself wins over one set for the account, and
+ * that over the app's own webhook. And which apps get the account's updates. Each part is null when Meta wouldn't say.
+ */
+export type HookRoute = { url: string | null; level: "phone" | "account" | "app" | null; apps: string[] | null };
+export async function apiHookRoute(cfg: WaConfig): Promise<HookRoute> {
+  if (cfg.fake) return { url: null, level: null, apps: null };
+  const [conf, subs] = await Promise.all([
+    call<{ webhook_configuration?: { phone_number?: string; whatsapp_business_account?: string; application?: string } }>(cfg, cfg.phoneId, { query: { fields: "webhook_configuration" } }).catch(() => null),
+    call<{ data?: { whatsapp_business_api_data?: { name?: string; id?: string }; override_callback_uri?: string }[] }>(cfg, `${cfg.wabaId}/subscribed_apps`).catch(() => null),
+  ]);
+  const w = conf?.webhook_configuration;
+  const [url, level]: [string | null, HookRoute["level"]] = w?.phone_number ? [w.phone_number, "phone"] : w?.whatsapp_business_account ? [w.whatsapp_business_account, "account"] : w?.application ? [w.application, "app"] : [null, null];
+  const apps = subs?.data ? subs.data.map((a) => `${a.whatsapp_business_api_data?.name ?? a.whatsapp_business_api_data?.id ?? "?"}${a.override_callback_uri ? ` (לכתובת ${a.override_callback_uri})` : ""}`) : null;
+  return { url, level, apps };
+}
+
 export async function apiPhoneInfo(cfg: WaConfig): Promise<PhoneInfo> {
   if (cfg.fake) return { display_phone_number: "+972 73-000-0000", verified_name: "מיתר נדל״ן והשקעות (בדיקה)", quality_rating: "GREEN", messaging_limit_tier: "TIER_1K", status: "CONNECTED" };
   return call<PhoneInfo>(cfg, cfg.phoneId, { query: { fields: "display_phone_number,verified_name,quality_rating,messaging_limit_tier,name_status,status" } });

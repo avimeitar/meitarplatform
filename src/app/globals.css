@@ -1425,3 +1425,8 @@ a.cev,a.mev{text-decoration:none}
 .auto-card.auto-flow{grid-column:1/-1}
 .auto-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
 .auto-steps li{min-width:0}
+/* what came from Meta lately, on the WhatsApp settings screen */
+.wa-hooklog{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.wa-hooklog li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:8px 10px;border:1px solid var(--line-soft);border-radius:10px;font-size:var(--fs-1)}
+.wa-hooklog li > span:first-child{min-width:90px}
+.wa-hooklog small{flex-basis:100%}

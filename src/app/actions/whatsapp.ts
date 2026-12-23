@@ -27,7 +27,7 @@ import {
   type PlanView,
 } from "@/lib/whatsapp/broadcast";
 import { chatFor, markChatRead, requireConfig, sendChatTemplate, sendChatText } from "@/lib/whatsapp/chat";
-import { waConfig } from "@/lib/whatsapp/config";
+import { sameHook, waConfig, waWebhookUrl } from "@/lib/whatsapp/config";
 import { waErrorInfo } from "@/lib/whatsapp/errors";
 import { fakeIncoming } from "@/lib/whatsapp/inbound";
 import { addReadyTemplates, deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
@@ -377,6 +377,8 @@ export async function checkConnectionAction(): Promise<ActionResult> {
     } catch (e) {
       throw new ActionError(`המספר מחובר, אבל ההרשמה לעדכונים מ-Meta נכשלה: ${waErrorInfo(e instanceof WaApiError ? e.code : null, e instanceof Error ? e.message : null).text}`);
     }
+    // Meta sends the number's messages to another address: they will never reach the system
+    if (p.route?.url && !sameHook(p.route.url, waWebhookUrl())) throw new ActionError(`המספר מחובר, אבל Meta שולחת את ההודעות שלו לכתובת אחרת: ${p.route.url}`);
     return { message: "החיבור ל-Meta תקין" };
   });
 }

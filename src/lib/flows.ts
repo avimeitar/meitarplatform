@@ -29,6 +29,7 @@ export const STOP_LABEL: Record<string, string> = {
   status: "הסטטוס השתנה",
   optout: "הלקוח ביקש הסרה",
   manual: "נעצר ידנית",
+  app: "נשלחה הודעה מהאפליקציה בטלפון",
   failed: "ההודעה לא נשלחה",
   template: "התבנית לא אושרה בזמן",
 };

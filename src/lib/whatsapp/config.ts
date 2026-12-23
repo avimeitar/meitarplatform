@@ -44,6 +44,19 @@ export function waVerifyToken(): string {
 
 export const waWebhookUrl = () => `${appBaseURL()}/api/whatsapp/webhook`;
 
+/** Two webhook addresses are the same one: case of the host and a closing slash aside. */
+export function sameHook(a: string, b: string): boolean {
+  const norm = (u: string) => {
+    try {
+      const x = new URL(u.trim());
+      return `${x.protocol}//${x.host.toLowerCase()}${x.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return u.trim().replace(/\/+$/, "");
+    }
+  };
+  return norm(a) === norm(b);
+}
+
 /** A refusal worded for the person who asked (no number connected, the 24 hours are over, no consent...). */
 export class WaUserError extends Error {
   userMessage: string;

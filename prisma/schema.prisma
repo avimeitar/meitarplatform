@@ -765,6 +765,8 @@ model WaMessage {
   /// who sent it from the system
   userId      String?
   broadcastId String?
+  /// app: sent from the WhatsApp Business app on the phone (the number works in the app and in the system together)
+  via         String?
   deliveredAt DateTime?
   readAt      DateTime?
   createdAt   DateTime  @default(now())

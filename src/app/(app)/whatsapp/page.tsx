@@ -248,6 +248,8 @@ async function ChatView({ chat, u, now, back }: { chat: ChatFull; u: Awaited<Ret
                         </>
                       ) : m.userId ? (
                         who.get(m.userId) ?? ""
+                      ) : m.via === "app" ? (
+                        "נשלח מאפליקציית וואטסאפ בטלפון"
                       ) : (
                         "נשלח אוטומטית"
                       )}

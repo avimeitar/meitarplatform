@@ -8,14 +8,41 @@ import { rolePermissions, type Permission } from "@/lib/permissions";
 import { can, requirePageUser } from "@/lib/session";
 import { defaultLeadOwner } from "@/lib/settings";
 import { dailyLimit, phoneState, refreshPhone } from "@/lib/whatsapp/broadcast";
-import { waConfig, waMissing, waVerifyToken, waWebhookUrl } from "@/lib/whatsapp/config";
-import { HOOK_KEY } from "@/lib/whatsapp/inbound";
+import { sameHook, waConfig, waMissing, waVerifyToken, waWebhookUrl } from "@/lib/whatsapp/config";
+import { ACCOUNT_KEY, BAD_SIG_KEY, HOOK_KEY, HOOK_LOG_KEY, type DeliveryNote } from "@/lib/whatsapp/inbound";
 import { GAP_DAYS, getRules, OPT_OUT_WORDS } from "@/lib/whatsapp/rules";
 import { WaHead } from "../WaHead";
 import { fmt } from "../ui";
 import { ConnButtons, FakeIncoming, RulesForm, SetupValues } from "./ConnTools";
 
 export const metadata = { title: "הגדרות וואטסאפ" };
+
+/** Meta's names for the parts of a delivery, in words. */
+const FIELD: Record<string, string> = {
+  message_template_status_update: "תשובה על תבנית",
+  template_category_update: "סיווג תבנית",
+  message_template_quality_update: "איכות תבנית",
+  phone_number_quality_update: "איכות המספר",
+  phone_number_name_update: "שם התצוגה",
+  account_update: "עדכון חשבון",
+  account_alerts: "התראת חשבון",
+  account_review_update: "בדיקת חשבון",
+  history: "היסטוריית שיחות",
+  smb_app_state_sync: "אנשי קשר מהאפליקציה",
+  calls: "שיחות קוליות",
+  security: "אבטחה",
+};
+
+/** One delivery from Meta, in a line: what it held and what became of it. */
+function noteText(n: DeliveryNote): string {
+  const parts = [
+    n.messages ? (n.messages === 1 ? "הודעה מלקוח" : `${n.messages} הודעות מלקוחות`) : "",
+    n.echoes ? (n.echoes === 1 ? "הודעה שנשלחה מהאפליקציה בטלפון" : `${n.echoes} הודעות שנשלחו מהאפליקציה בטלפון`) : "",
+    n.statuses ? (n.statuses === 1 ? "עדכון מסירה" : `${n.statuses} עדכוני מסירה`) : "",
+    ...n.fields.filter((f) => f !== "messages" && f !== "smb_message_echoes").map((f) => FIELD[f] ?? f),
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
 
 const QUALITY: Record<string, [string, string]> = { GREEN: ["גבוהה", "ok"], YELLOW: ["בינונית", "wait"], RED: ["נמוכה", "bad"] };
 const WHO: [Permission, string][] = [
@@ -33,13 +60,24 @@ export default async function WhatsAppConnectPage() {
   const stored = await phoneState();
   // the first time the number is connected, ask Meta about it at once; after that, "בדיקת החיבור" asks again
   const phone = cfg && !stored.at ? await refreshPhone(cfg) : stored;
-  const [hook, rules, roles, tpl, ownerId] = await Promise.all([
+  const [hook, rules, roles, tpl, ownerId, logRow, accountRow, lastIn, badRow] = await Promise.all([
     prisma.setting.findUnique({ where: { key: HOOK_KEY } }),
     getRules(),
     prisma.role.findMany({ orderBy: { name: "asc" }, select: { name: true, locked: true, permissions: true, key: true } }),
     prisma.waTemplate.groupBy({ by: ["status"], _count: { _all: true } }),
     defaultLeadOwner(),
+    prisma.setting.findUnique({ where: { key: HOOK_LOG_KEY } }),
+    prisma.setting.findUnique({ where: { key: ACCOUNT_KEY } }),
+    prisma.waMessage.findFirst({ where: { direction: "in" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+    prisma.setting.findUnique({ where: { key: BAD_SIG_KEY } }),
   ]);
+  // deliveries turned away for a signature that didn't match, in the last week
+  const bad = badRow?.value as { count?: number; at?: string } | undefined;
+  const badSig = bad?.at && Date.now() - new Date(bad.at).getTime() < 7 * 86400_000 ? { count: bad.count ?? 0, at: new Date(bad.at) } : null;
+  const log = (Array.isArray(logRow?.value) ? (logRow.value as DeliveryNote[]) : []).slice(0, 15);
+  const account = (accountRow?.value ?? null) as { event?: string | null; reason?: string | null; at?: string } | null;
+  // Meta took the number out of the system (the app on the phone was closed for about two weeks, say)
+  const removed = account?.event === "PARTNER_REMOVED";
   const owner = ownerId ? await prisma.user.findUnique({ where: { id: ownerId }, select: { name: true } }) : null;
   const lastHook = typeof hook?.value === "string" ? new Date(hook.value) : null;
   const tplCount = (s: string) => tpl.find((t) => t.status === s)?._count._all ?? 0;
@@ -52,7 +90,7 @@ export default async function WhatsAppConnectPage() {
 
   const steps: { done: boolean; title: string; note?: ReactNode }[] = [
     { done: live && connected, title: "חשבון WhatsApp Business בתוך ה-Business Manager של Meta" },
-    { done: live && connected, title: "מספר טלפון עסקי שאומת ב-Meta", note: "מספר שלא משמש כבר באפליקציית וואטסאפ רגילה" },
+    { done: live && connected, title: "מספר טלפון עסקי שאומת ב-Meta", note: "מספר חדש, או מספר שממשיך לעבוד גם באפליקציית WhatsApp Business בטלפון (Coexistence)" },
     {
       done: live && !missing.length,
       title: "מפתח גישה קבוע ופרטי המספר, בשרת",
@@ -64,7 +102,7 @@ export default async function WhatsAppConnectPage() {
       title: "כתובת לקבלת הודעות ועדכונים מ-Meta",
       note: (
         <>
-          <code>{waWebhookUrl()}</code>, עם הנושאים messages, message_template_status_update, template_category_update ו-phone_number_quality_update
+          <code>{waWebhookUrl()}</code>, עם הנושאים messages, message_template_status_update, template_category_update ו-phone_number_quality_update. במספר שעובד גם באפליקציה בטלפון, גם smb_message_echoes, כדי שהודעות שנשלחות מהטלפון יופיעו כאן
         </>
       ),
     },
@@ -114,6 +152,29 @@ export default async function WhatsAppConnectPage() {
               </dd>
               <dt>עדכונים מ-Meta</dt>
               <dd>{lastHook ? `מגיעים · האחרון ${relTime(lastHook)}` : cfg.fake ? <span className="muted">במצב בדיקה אין עדכונים מ-Meta</span> : <span className="err">עוד לא הגיע אף עדכון</span>}</dd>
+              {phone.route && (phone.route.url || phone.route.apps) && (
+                <>
+                  <dt>לאן Meta שולחת את ההודעות</dt>
+                  <dd>
+                    {phone.route.url ? (
+                      sameHook(phone.route.url, waWebhookUrl()) ? (
+                        "למערכת"
+                      ) : (
+                        <span className="err">
+                          לכתובת אחרת{phone.route.level === "phone" ? " שהוגדרה למספר" : phone.route.level === "account" ? " שהוגדרה לחשבון" : ""}: <span className="ltr">{phone.route.url}</span>
+                        </span>
+                      )
+                    ) : (
+                      <span className="muted">Meta לא אמרה</span>
+                    )}
+                    {phone.route.apps && (
+                      <small className="muted"> · {phone.route.apps.length ? `אפליקציות שמקבלות את העדכונים של החשבון: ${phone.route.apps.join(", ")}` : "אף אפליקציה לא רשומה לעדכונים של החשבון"}</small>
+                    )}
+                  </dd>
+                </>
+              )}
+              <dt>הודעות מלקוחות</dt>
+              <dd>{lastIn ? `מגיעות · האחרונה ${relTime(lastIn.createdAt)}` : <span className={lastHook ? "err" : "muted"}>עוד לא הגיעה אף הודעה מלקוח</span>}</dd>
               {phone.at && (
                 <>
                   <dt>נבדק</dt>
@@ -124,6 +185,30 @@ export default async function WhatsAppConnectPage() {
           ) : (
             <p className="conn-p">
               המספר העסקי עוד לא מחובר. כדי לחבר אותו צריך להגדיר בשרת את הפרטים מ-Meta (השלבים בהמשך המסך). עד אז הסוכנים ממשיכים לשלוח מהוואטסאפ שלהם, כמו היום.
+            </p>
+          )}
+          {removed && (
+            <p className="warn-line bc-small">
+              <Icon name="alert" />
+              <span>
+                Meta ניתקה את המספר מהמערכת{account?.reason === "PRIMARY_INACTIVITY" ? ", כי אפליקציית WhatsApp Business בטלפון לא נפתחה כשבועיים" : account?.reason ? ` (${account.reason})` : ""}. צריך לפתוח את האפליקציה בטלפון ולחבר את המספר מחדש ב-Meta.
+              </span>
+            </p>
+          )}
+          {cfg && !cfg.fake && lastHook && !lastIn && (
+            <p className="warn-line bc-small">
+              <Icon name="alert" />
+              <span>
+                עדכונים מ-Meta מגיעים, אבל עוד לא הגיעה אף הודעה מלקוח. אם כבר שלחתם הודעה למספר ולא ראיתם אותה כאן: בדרך כלל זה כי האפליקציה ב-Meta עדיין במצב פיתוח (Development), וצריך לפרסם אותה (Live), או כי הנושא messages לא מסומן ב-Webhook של האפליקציה. ״מה הגיע לאחרונה מ-Meta״ בתחתית המסך מראה מה הגיע.
+              </span>
+            </p>
+          )}
+          {settings && badSig && cfg && !cfg.fake && (
+            <p className="warn-line bc-small">
+              <Icon name="alert" />
+              <span>
+                {badSig.count === 1 ? "עדכון אחד נדחה" : `${fmt(badSig.count)} עדכונים נדחו`} כי החתימה לא תאמה (האחרון {relTime(badSig.at)}). אם הם מ-Meta, הסוד של האפליקציה ב-Railway (WHATSAPP_APP_SECRET) לא תואם לאפליקציה ב-Meta, והודעות לא נקלטות.
+              </span>
             </p>
           )}
           {phone.error && cfg && !cfg.fake && (
@@ -205,6 +290,31 @@ export default async function WhatsAppConnectPage() {
           </ol>
           {settings && <SetupValues webhook={waWebhookUrl()} verifyToken={waVerifyToken()} />}
         </div>
+
+        {settings && cfg && !cfg.fake && (
+          <div className="panel conn-wide">
+            <h2>מה הגיע לאחרונה מ-Meta</h2>
+            <p className="muted bc-small">כל עדכון מ-Meta, בקצרה: מה הוא הכיל ומה המערכת עשתה איתו. בלי תוכן ההודעות.</p>
+            {log.length ? (
+              <ul className="wa-hooklog">
+                {log.map((n, i) => {
+                  const what = noteText(n);
+                  const left = [...new Set(n.skipped)].join(" · ");
+                  return (
+                  <li key={`${n.at}-${i}`}>
+                    <span className="muted">{relTime(new Date(n.at))}</span>
+                    <span>{what || (left ? `לא נקלט: ${left}` : "עדכון ריק")}</span>
+                    {what && left && <small className="muted">לא נקלט: {left}</small>}
+                    {n.errors.length > 0 && <small className="err">תקלה: {n.errors[0]}</small>}
+                  </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="muted">עוד לא נרשם עדכון. העדכון הבא מ-Meta יופיע כאן.</p>
+            )}
+          </div>
+        )}
 
         {cfg?.fake && can(u, "whatsapp.chat") && (
           <div className="panel conn-wide">
