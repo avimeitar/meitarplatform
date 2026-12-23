@@ -233,8 +233,8 @@ export async function logNoAnswer(tx: Tx, rec: Recorder, leadId: string, by: By,
   const when = later ? "ביום העבודה הבא" : "בעוד שעתיים";
   await setLead(tx, rec, leadId, { attempts, nextAt: retry });
   await addActivity(tx, rec, leadId, { kind: "miss", text: `שיחה יוצאת: אין מענה (ניסיון ${attempts})`, auto: `תזכורת לנסות שוב ${when}`, userId: by.id });
-  // only the newest reminder stays open
-  await voidAutoTasks(tx, rec, leadId, ["retry", "callback"]);
+  // only the newest reminder stays open; a call the client asked for on WhatsApp was tried
+  await voidAutoTasks(tx, rec, leadId, ["retry", "callback", "callnow"]);
   await addTask(tx, rec, { leadId, userId: lead.ownerId ?? by.id, title: `לנסות שוב להתקשר ל${lead.name}`, dueAt: retry, auto: "retry", createdById: by.id });
   const first = lead.name.split(/\s+/)[0];
   // a lead with a meeting or after one keeps its status: only early leads become "אין מענה" by themselves
@@ -253,7 +253,8 @@ export async function logCallback(tx: Tx, rec: Recorder, leadId: string, by: By,
   await addActivity(tx, rec, leadId, { kind: "call", text: `שיחה יוצאת: היה מענה. לחזור ${label}`, userId: by.id });
   // an answered call starts the count of unanswered ones again
   await setLead(tx, rec, leadId, lead.attempts ? { nextAt: when, attempts: 0 } : { nextAt: when });
-  await voidAutoTasks(tx, rec, leadId, ["retry", "callback"]);
+  // the client was reached: earlier reminders, a call asked for on WhatsApp, and a check whether to close are done
+  await voidAutoTasks(tx, rec, leadId, ["retry", "callback", "callnow", "closecheck"]);
   await addTask(tx, rec, { leadId, userId: lead.ownerId ?? by.id, title: `לחזור ל${lead.name}`, dueAt: when, auto: "callback", createdById: by.id });
   if (lead.status === "new" || lead.status === "noans") await setLeadStatus(tx, rec, leadId, "process", by.id, { auto: "עודכן אוטומטית מהשיחה" });
   return `נשמר: לחזור ל${lead.name.split(/\s+/)[0]} ${label}. תופיע לך תזכורת`;
@@ -415,7 +416,9 @@ export async function buildQueue(userId: string, now = new Date()): Promise<Queu
   const tomorrow = endOfToday;
   // on Thursday this covers Friday's meetings as well as Sunday's
   const confirmUntil = addDays(sod(nextWorkday(now)), 1);
-  const [fresh, due, meetings] = await Promise.all([
+  const [asked, fresh, due, meetings] = await Promise.all([
+    // clients who asked on WhatsApp to be called now come first
+    prisma.task.findMany({ where: { userId, auto: "callnow", done: false, leadId: { not: null } }, orderBy: { dueAt: "asc" }, select: { leadId: true, dueAt: true } }),
     prisma.lead.findMany({ where: { ownerId: userId, status: "new" }, orderBy: { createdAt: "asc" }, select: { id: true, createdAt: true } }),
     prisma.lead.findMany({
       // a lead with no date to come back to is due now, so it never drops out of the queue
@@ -431,6 +434,11 @@ export async function buildQueue(userId: string, now = new Date()): Promise<Queu
   ]);
   const q: QueueItem[] = [];
   const seen = new Set<string>();
+  for (const t of asked) {
+    if (!t.leadId || seen.has(t.leadId)) continue;
+    seen.add(t.leadId);
+    q.push({ leadId: t.leadId, why: `ביקשו בוואטסאפ שנתקשר עכשיו (${relTime(t.dueAt, now)})`, late: now.getTime() - t.dueAt.getTime() > 15 * 60_000 });
+  }
   for (const l of fresh) {
     seen.add(l.id);
     q.push({ leadId: l.id, why: `לקוח חדש. נכנס ${relTime(l.createdAt, now)}`, late: now.getTime() - l.createdAt.getTime() > 2 * HOUR });

@@ -19,6 +19,7 @@ export const BACKUP_TABLES = [
   "meeting",
   "task",
   "leadAssignment",
+  "leadFlow",
   "actionLog",
   "apiKey",
   "setting",

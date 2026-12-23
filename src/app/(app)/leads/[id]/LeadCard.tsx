@@ -6,6 +6,7 @@ import { useState } from "react";
 import { addNoteAction, addTaskAction, assignLeadAction, confirmMeetingAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
 import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import { setConsentAction, setOptOutAction } from "@/app/actions/whatsapp";
+import { stopFlowAction } from "@/app/actions/leads";
 import { Icon, type IconName } from "@/components/Icon";
 import { useLists } from "@/components/ShellData";
 import { extraOf, extraValue } from "@/lib/crm/extraStatus";
@@ -49,6 +50,8 @@ export type LeadCardData = {
   optOut: string | null;
   /** messages from the client in the business number's conversation not read yet; null: this person has no conversations screen */
   waUnread: number | null;
+  /** the automatic messages to a client who didn't answer, while they run: how many went out, and when the next is due */
+  flow: { step: number; of: number; nextAt: string | null } | null;
   activities: Activity[];
   meetings: MeetingItem[];
   tasks: TaskItem[];
@@ -56,6 +59,15 @@ export type LeadCardData = {
 };
 
 type Tab = "note" | "task" | "meet" | "wa";
+
+/** Where the automatic messages to a client who didn't answer stand, in one line. */
+function flowText(f: { step: number; of: number; nextAt: string | null }): string {
+  const next = f.nextAt ? new Date(f.nextAt) : null;
+  const when = next ? `${dayLabel(next)} ב-${fT(next)}` : "";
+  if (f.step === 0) return "הודעות וואטסאפ ללקוח שלא ענה: הראשונה יוצאת בקרוב, בשעות השליחה.";
+  if (f.step < f.of) return `הודעות וואטסאפ ללקוח שלא ענה: נשלחו ${f.step} מתוך ${f.of}${when ? `. הבאה ${when}` : ""}. הן נעצרות כשיש מענה.`;
+  return `נשלחו כל ${f.of} הודעות הוואטסאפ ללקוח שלא ענה.${when ? ` אם לא יהיה מענה עד ${when}, תיפתח משימה לסגור את הפנייה או להמשיך.` : ""}`;
+}
 
 const EV_ICON: Record<string, IconName> = { in: "in", call: "phone", miss: "phone-x", wa: "wa", status: "flag", meeting: "cal", note: "note", task: "check", system: "zap" };
 
@@ -167,6 +179,18 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
           </div>
         )}
       </div>
+
+      {lead.flow && (
+        <div className="flow-strip" role="status">
+          <Icon name="wa" />
+          <span>{flowText(lead.flow)}</span>
+          {perms.edit && (
+            <button type="button" className="btn sm" onClick={() => runner(stopFlowAction(lead.id))}>
+              עצירת הודעות
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="panel line-panel">
         <ol className="metro" aria-label="שלב הלקוח. לחיצה על תחנה משנה את הסטטוס">

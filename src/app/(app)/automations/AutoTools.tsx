@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { checkCapiAction, saveAutomationAction, saveCapiAction } from "@/app/actions/automations";
+import { addReadyTemplatesAction } from "@/app/actions/whatsapp";
 import { useRunner } from "@/components/ui/useRunner";
 
 type Tpl = { id: string; title: string; category: string; body: string };
@@ -69,6 +70,101 @@ export function AutoCard(p: {
         השבוע: {p.week.sent} נשלחו
         {p.week.skipped ? ` · ${p.week.skipped} דולגו` : ""}
         {p.week.failed ? <span className="auto-bad"> · {p.week.failed} נכשלו</span> : null}
+      </div>
+    </div>
+  );
+}
+
+type Step = { id: string; title: string; status: string } | null;
+
+/**
+ * The messages to a client who didn't answer: on or off, the template of each of the three messages, and what
+ * happened this week. The ready-made templates fill the steps that are empty.
+ */
+export function FlowCard(p: {
+  title: string;
+  when: string;
+  hint: string;
+  on: boolean;
+  steps: Step[];
+  templates: Tpl[];
+  canAddReady: boolean;
+  week: { sent: number; started: number; running: number; reached: number; done: number; failed: number };
+}) {
+  const runner = useRunner();
+  const [ids, setIds] = useState<string[]>(p.steps.map((s) => s?.id ?? ""));
+  const [busy, setBusy] = useState(false);
+  const known = new Map(p.templates.map((t) => [t.id, t]));
+  const words = ["הודעה ראשונה, כמה דקות אחרי השיחה", "הודעה שנייה, ביום העבודה הבא", "הודעה שלישית, שלושה ימי עבודה אחריה"];
+
+  async function save(on: boolean, next = ids) {
+    setBusy(true);
+    await runner(saveAutomationAction({ key: "noAnswer", on, templateId: next[0] || null, steps: next.map((x) => x || null) }));
+    setBusy(false);
+  }
+  async function ready() {
+    setBusy(true);
+    await runner(addReadyTemplatesAction());
+    setBusy(false);
+  }
+
+  return (
+    <div className={"auto-card auto-flow" + (p.on ? " on" : "")}>
+      <div className="auto-top">
+        <div>
+          <b>{p.title}</b>
+          <small>{p.when}</small>
+        </div>
+        <label className="auto-switch">
+          <input type="checkbox" role="switch" checked={p.on} disabled={busy} onChange={(e) => save(e.target.checked)} aria-label={`הפעלה: ${p.title}`} />
+          <span>{p.on ? "פועלת" : "כבויה"}</span>
+        </label>
+      </div>
+      <ol className="auto-steps">
+        {words.map((w, i) => {
+          const chosen = p.steps[i];
+          const waiting = chosen && chosen.status !== "APPROVED" && !known.has(chosen.id) ? chosen : null;
+          return (
+            <li key={i}>
+              <label className="fld">
+                <span>{w}</span>
+                <select
+                  value={ids[i]}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const next = ids.map((x, j) => (j === i ? e.target.value : x));
+                    setIds(next);
+                    save(p.on && !!next[0], next);
+                  }}
+                >
+                  <option value="">{i === 0 ? "בחירת תבנית מאושרת…" : "בלי הודעה בשלב הזה"}</option>
+                  {waiting && <option value={waiting.id}>{waiting.title} (ממתינה לאישור Meta)</option>}
+                  {p.templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.title}
+                    </option>
+                  ))}
+                </select>
+                {waiting && <small className="auto-bad">״{waiting.title}״ עוד לא אושרה ב-Meta. עד שתאושר, ההודעה הזו מחכה.</small>}
+                {ids[i] && known.get(ids[i]) && <small className="auto-body">{known.get(ids[i])!.body}</small>}
+              </label>
+            </li>
+          );
+        })}
+      </ol>
+      <small className="muted">{p.hint}</small>
+      {p.canAddReady && (
+        <div className="row-end">
+          <span className="muted">אפשר להתחיל משלוש תבניות מוכנות, עם כפתורים שפועלים: ״אפשר להתקשר עכשיו״, ״מתי נוח לכם?״ ו״כבר לא רלוונטי״.</span>
+          <button type="button" className="btn" disabled={busy} onClick={ready}>
+            {busy ? "מוסיפים…" : "הוספת התבניות המוכנות"}
+          </button>
+        </div>
+      )}
+      <div className="auto-week muted">
+        השבוע: {p.week.started} התחילו · {p.week.sent} הודעות נשלחו · {p.week.reached} הגיבו או נענו · {p.week.done} בלי מענה עד הסוף
+        {p.week.failed ? <span className="auto-bad"> · {p.week.failed} נכשלו</span> : null}
+        {p.week.running ? ` · עכשיו פעילות אצל ${p.week.running === 1 ? "לקוח אחד" : `${p.week.running} לקוחות`}` : ""}
       </div>
     </div>
   );

@@ -6,6 +6,8 @@ import { normalizePhone, formatPhone } from "@/lib/phone";
 import { sendToUser } from "@/lib/push";
 import { Recorder } from "@/lib/undo";
 import * as crm from "@/lib/crm/service";
+import { stopFlow } from "@/lib/flows";
+import { takeAct } from "./acts";
 import { apiSendText } from "./api";
 import { waConfig } from "./config";
 import { chatFor, previewOf, waActivity } from "./chat";
@@ -166,8 +168,19 @@ async function takeMessage(m: InMessage, profileName: string | null): Promise<vo
     }
   }
 
-  // the client manager hears about it on the phone
-  if (lead.ownerId && !reaction)
+  // any answer stops the automatic messages; a tap on an acting button does more (a task, a choice of time or reason)
+  let acted: Awaited<ReturnType<typeof takeAct>> = null;
+  if (!reaction) {
+    try {
+      if (r.kind === "button" || r.kind === "interactive") acted = await takeAct(lead, { id: chat.id, phone }, r.payload);
+      if (!acted) await stopFlow(lead.id, "replied");
+    } catch (e) {
+      console.error("[whatsapp] could not act on a tap", e);
+    }
+  }
+
+  // the client manager hears about it on the phone (unless the tap already sent its own alert)
+  if (lead.ownerId && !reaction && acted !== "alerted")
     await sendToUser(lead.ownerId, { title: `וואטסאפ מ${lead.name}`, body: preview, url: `/whatsapp?c=${chat.id}`, tag: `wa-${chat.id}` }).catch((e) => console.error("[whatsapp] notification failed", e));
 }
 

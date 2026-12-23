@@ -5,7 +5,8 @@ import { fD, fT } from "@/lib/crm/dates";
 import { prisma } from "@/lib/db";
 import { can, requirePageUser } from "@/lib/session";
 import { parseButtons } from "@/lib/whatsapp/templates";
-import { SyncButton } from "./SyncButton";
+import { READY, READY_NO_ANSWER } from "@/lib/whatsapp/ready";
+import { ReadyButton, SyncButton } from "./SyncButton";
 import { WaHead } from "../WaHead";
 import { CatChip, TplStatus, sameDay } from "../ui";
 
@@ -30,6 +31,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
   const now = new Date();
   const when = (d: Date) => (sameDay(d, now) ? `היום ${fT(d)}` : fD(d));
   const editable = can(u, "whatsapp.templates");
+  const readyMissing = READY_NO_ANSWER.some((k) => !all.some((t) => t.title === READY[k].title));
 
   return (
     <section className="wa-page">
@@ -39,6 +41,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
         actions={
           editable ? (
             <>
+              {readyMissing && <ReadyButton />}
               <SyncButton />
               <Link className="btn primary" href="/whatsapp/templates/new">
                 <Icon name="plus" />

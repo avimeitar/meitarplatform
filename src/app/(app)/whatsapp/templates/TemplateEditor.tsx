@@ -6,7 +6,7 @@ import { useMemo, useRef, useState } from "react";
 import { deleteTemplateAction, saveTemplateAction } from "@/app/actions/whatsapp";
 import { Icon } from "@/components/Icon";
 import { useToast } from "@/components/ui/Overlays";
-import { BUTTON_LABEL, checkTemplate, fieldsOf, leadField, LIMITS, metaBody, type ButtonKind, type TplButton, type TplContent } from "@/lib/whatsapp/templates";
+import { BUTTON_ACTS, BUTTON_LABEL, checkTemplate, fieldsOf, isButtonAct, leadField, LIMITS, metaBody, type ButtonAct, type ButtonKind, type TplButton, type TplContent } from "@/lib/whatsapp/templates";
 import { PhonePreview } from "../Phone";
 import { TplStatus } from "../ui";
 
@@ -182,7 +182,7 @@ export function TemplateEditor({ initial, canEdit }: { initial: EditorTemplate; 
                 <div key={i} className="tpl-btn">
                   <select aria-label="סוג הכפתור" value={b.kind} onChange={(e) => {
                     const kind = e.target.value as ButtonKind;
-                    setButton(i, { kind, text: kind === "optout" && !b.text ? "הסרה מהרשימה" : b.text, url: kind === "url" ? (b.url ?? "https://") : undefined, phone: kind === "phone" ? (b.phone ?? "") : undefined });
+                    setButton(i, { kind, text: kind === "optout" && !b.text ? "הסרה מהרשימה" : b.text, url: kind === "url" ? (b.url ?? "https://") : undefined, phone: kind === "phone" ? (b.phone ?? "") : undefined, act: kind === "reply" ? b.act : undefined });
                   }}>
                     {(Object.keys(BUTTON_LABEL) as ButtonKind[])
                       .filter((k) => k !== "optout" || t.category === "MARKETING" || b.kind === "optout")
@@ -198,6 +198,16 @@ export function TemplateEditor({ initial, canEdit }: { initial: EditorTemplate; 
                   </button>
                   {b.kind === "url" && <input className="ltr tpl-btn-x" value={b.url ?? ""} aria-label="הקישור" placeholder="https://" onChange={(e) => setButton(i, { url: e.target.value })} />}
                   {b.kind === "phone" && <input className="ltr tpl-btn-x" value={b.phone ?? ""} aria-label="מספר הטלפון" placeholder="03-000-0000" onChange={(e) => setButton(i, { phone: e.target.value })} />}
+                  {b.kind === "reply" && (
+                    <select className="tpl-btn-x" aria-label="מה קורה כשהלקוח לוחץ" value={b.act ?? ""} onChange={(e) => setButton(i, { act: isButtonAct(e.target.value) ? (e.target.value as ButtonAct) : undefined })}>
+                      <option value="">כשלוחצים: התשובה מגיעה לשיחה</option>
+                      {(Object.keys(BUTTON_ACTS) as ButtonAct[]).map((a) => (
+                        <option key={a} value={a}>
+                          כשלוחצים: {BUTTON_ACTS[a]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               ))}
               {t.buttons.length < LIMITS.buttons && (
@@ -209,7 +219,9 @@ export function TemplateEditor({ initial, canEdit }: { initial: EditorTemplate; 
                 </div>
               )}
             </div>
-            <small>אפשר גם כפתור שפותח קישור או מחייג. לחיצה על ״הסרה מהרשימה״ מסמנת את הלקוח כמי שביקש הסרה, והוא לא יקבל יותר דיוורים.</small>
+            <small>
+              אפשר גם כפתור שפותח קישור או מחייג. לחיצה על ״הסרה מהרשימה״ מסמנת את הלקוח כמי שביקש הסרה, והוא לא יקבל יותר דיוורים. תשובה מהירה יכולה גם לפעול: בקשה שנתקשר עכשיו פותחת משימה דחופה למנהל הלקוח, ובחירת זמן או סיבה נשלחת ללקוח מיד אחרי הלחיצה.
+            </small>
           </div>
           {fields.length > 0 && (
             <div className="fld">

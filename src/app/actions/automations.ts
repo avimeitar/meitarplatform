@@ -17,7 +17,8 @@ async function admin() {
   return u;
 }
 
-const autoInput = z.object({ key: z.string(), on: z.boolean(), templateId: z.string().trim().max(40).nullable() });
+const tplId = z.string().trim().max(40).nullable();
+const autoInput = z.object({ key: z.string(), on: z.boolean(), templateId: tplId, steps: z.array(tplId).max(3).optional() });
 
 export async function saveAutomationAction(input: unknown): Promise<ActionResult> {
   return run(async () => {
@@ -35,7 +36,10 @@ export async function saveAutomationAction(input: unknown): Promise<ActionResult
       }
       if (x.on && !templateId) throw new ActionError("צריך לבחור תבנית לפני שמפעילים");
     }
-    await setAuto(x.key, { on: x.on, templateId });
+    // the later messages of a run: any template that exists (one Meta hasn't approved yet waits for its approval)
+    const steps = x.steps?.map((s, i) => (i === 0 ? templateId : s || null));
+    for (const s of steps?.slice(1) ?? []) if (s && !(await prisma.waTemplate.findUnique({ where: { id: s }, select: { id: true } }))) throw new ActionError("התבנית לא נמצאה");
+    await setAuto(x.key, { on: x.on, templateId, steps });
     await audit({ actorId: u.id, actorName: u.name, action: "automations.save", meta: { key: x.key, on: x.on, templateId }, ip: await requestIp() });
     revalidatePath("/automations");
     return { message: x.on ? `״${meta.title}״ פועלת` : `״${meta.title}״ כבויה` };
