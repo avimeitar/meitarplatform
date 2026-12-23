@@ -1415,3 +1415,6 @@ a.cev,a.mev{text-decoration:none}
 .mstates-x{margin-top:8px}
 .mc-car{width:100%;max-width:200px;height:34px;padding:0 10px;border:1px solid var(--field-line);border-radius:8px;background:var(--surface);text-align:start}
 .other-day{margin-top:12px;max-width:240px}.other-day .warn{color:#B42318}
+/* a new version went up while the screen was open */
+.ver-bar{position:fixed;inset-inline:0;top:0;z-index:90;display:flex;align-items:center;justify-content:center;gap:14px;padding:10px 16px;background:#B54708;color:#fff;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+.ver-bar button{min-height:36px;padding:0 16px;border:0;border-radius:9px;background:#fff;color:#B54708;font-weight:700;cursor:pointer}

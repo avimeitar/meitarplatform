@@ -8,8 +8,15 @@ const securityHeaders = [
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
 ];
 
+// Which build this is: the commit Railway deploys, or the time of the build. Baked into the server and the browser alike,
+// so a screen opened before a new version went up can tell (src/components/VersionWatch.tsx) and refresh itself.
+const BUILD = (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.RAILWAY_DEPLOYMENT_ID || String(Date.now())).slice(0, 40);
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  env: { APP_BUILD: BUILD },
+  // Next's own protection: a navigation from an old screen to a new version loads the page afresh
+  deploymentId: BUILD,
   serverExternalPackages: ["pg", "@prisma/adapter-pg", "web-push"],
   // the Fireberry import sends the whole file to the server
   experimental: { serverActions: { bodySizeLimit: "15mb" } },
