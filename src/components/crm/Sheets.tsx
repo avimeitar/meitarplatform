@@ -176,17 +176,21 @@ export function BookingStep({
   initialTime?: string;
 }) {
   const { finish, busy } = useFinish(onDone);
+  // a day further out: picked on the calendar screen, or here in "תאריך אחר"
+  const [picked, setPicked] = useState<string | null>(null);
+  const [pickNote, setPickNote] = useState("");
   const days = useMemo(() => {
     const list = meetDays();
-    // a day further out, picked on the calendar, joins the choices
-    const m = initialDay ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(initialDay) : null;
-    if (m && !list.some((x) => dayKey(x) === initialDay)) {
-      const extra = new Date(+m[1], +m[2] - 1, +m[3]);
-      if (extra.getDay() !== 6 && extra >= sod(new Date())) list.push(extra);
-      list.sort((a, b) => a.getTime() - b.getTime());
+    for (const k of [initialDay, picked]) {
+      const m = k ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(k) : null;
+      if (m && !list.some((x) => dayKey(x) === k)) {
+        const extra = new Date(+m[1], +m[2] - 1, +m[3]);
+        if (extra.getDay() !== 6 && extra >= sod(new Date())) list.push(extra);
+      }
     }
+    list.sort((a, b) => a.getTime() - b.getTime());
     return list;
-  }, [initialDay]);
+  }, [initialDay, picked]);
   const start = initialDay && days.some((x) => dayKey(x) === initialDay) ? initialDay : null;
   const [day, setDay] = useState<string | null>(start);
   // any time, to the minute: a round hour is one tap, anything else is typed (or comes from the calendar, and can be changed)
@@ -246,6 +250,27 @@ export function BookingStep({
           );
         })}
       </div>
+      <label className="fld other-day">
+        <span>או תאריך אחר מהיומן</span>
+        <input
+          type="date"
+          min={dayKey(sod(new Date()))}
+          value={picked ?? ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v) return;
+            const [y, mo, dd] = v.split("-").map(Number);
+            const x = new Date(y, mo - 1, dd);
+            if (x.getDay() === 6) return setPickNote("שבת לא מתאימה לפגישות. אפשר לבחור יום אחר.");
+            if (x < sod(new Date())) return setPickNote("התאריך הזה כבר עבר.");
+            setPickNote("");
+            setPicked(v);
+            setDay(v);
+            setTime(null);
+          }}
+        />
+        {pickNote && <small className="warn">{pickNote}</small>}
+      </label>
       {d && (
         <>
           <p className="q">באיזו שעה?</p>
