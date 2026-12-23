@@ -211,5 +211,5 @@ export async function taxReport(month = monthOf(new Date()), now = new Date()): 
 
 export async function setTaxCost(campaign: string, month: string, amount: number | null) {
   if (amount == null) await prisma.taxCost.deleteMany({ where: { campaign, month } });
-  else await prisma.taxCost.upsert({ where: { campaign_month: { campaign, month } }, update: { amount }, create: { campaign, month, amount } });
+  else await prisma.taxCost.upsert({ where: { campaign_month: { campaign, month } }, update: { amount, source: "manual" }, create: { campaign, month, amount } });
 }

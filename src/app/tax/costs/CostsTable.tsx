@@ -4,7 +4,7 @@ import { useState } from "react";
 import { setTaxCostAction } from "@/app/actions/tax";
 import { useRunner } from "@/components/ui/useRunner";
 
-type Row = { name: string; leads: number; cost: number | null };
+type Row = { name: string; leads: number; cost: number | null; meta?: boolean };
 
 function CostRow({ month, r }: { month: string; r: Row }) {
   const runner = useRunner();
@@ -13,7 +13,14 @@ function CostRow({ month, r }: { month: string; r: Row }) {
   const n = Number(v.replace(/[,₪\s]/g, ""));
   return (
     <tr>
-      <td>{r.name}</td>
+      <td>
+        {r.name}
+        {r.meta && (
+          <span className="tx-src" title="נמשך מפייסבוק. אפשר לשנות, אבל המשיכה הבאה תחליף את הסכום">
+            מפייסבוק
+          </span>
+        )}
+      </td>
       <td className="n">{r.leads}</td>
       <td className="n">
         <input inputMode="numeric" value={v} onChange={(e) => setV(e.target.value)} aria-label={`עלות ${r.name}`} style={{ width: 120, textAlign: "end" }} placeholder="₪" />

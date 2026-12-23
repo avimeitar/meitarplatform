@@ -64,6 +64,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "tax.key": "החזרי מס: כתובת קליטה חדשה",
   "tax.import": "החזרי מס: ייבוא לידים מקובץ",
   "tax.owners": "החזרי מס: מי רואה",
+  "tax.meta": "החזרי מס: חשבון המודעות בפייסבוק",
   "tax.delete": "החזרי מס: מחיקת ליד",
   "hours.device_added": "הגדרת חתימה בטלפון לשעות עבודה",
   "hours.device_removed": "הסרת טלפון מחתימת שעות העבודה",

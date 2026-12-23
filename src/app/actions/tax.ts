@@ -8,6 +8,7 @@ import { prisma } from "@/lib/db";
 import { parseCsv } from "@/lib/fireberry";
 import { normalizePhone } from "@/lib/phone";
 import { ActionError, isManagement, requestIp, requireActionUser } from "@/lib/session";
+import { disconnectTaxMeta, setTaxMetaAccount, setTaxMetaToken, syncTaxMeta, TaxMetaError, taxMetaAccounts, type AdAccount } from "@/lib/taxMeta";
 import { isTaxStatus, newTaxKey, rowTime, setTaxCost, setTaxOwners, takeTaxLead, TAX_STATUS, taxAllowed, taxOwners } from "@/lib/tax";
 
 /** A system administrator whom the tax refunds belong to. */
@@ -175,5 +176,62 @@ export async function setTaxOwnersAction(ids: string[]): Promise<ActionResult> {
     await audit({ actorId: u.id, actorName: u.name, action: "tax.owners", meta: { owners: (await taxOwners()).length }, ip: await requestIp() });
     done();
     return { message: "נשמר" };
+  });
+}
+
+// ---------------------------------------------------------------- the ad account on Facebook: costs by themselves
+
+async function metaRun<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof TaxMetaError) throw new ActionError(e.message);
+    throw e;
+  }
+}
+
+export async function setTaxMetaTokenAction(token: string): Promise<ActionResult<{ accounts: AdAccount[] }>> {
+  return run(async () => {
+    const u = await taxUser();
+    const accounts = await metaRun(() => setTaxMetaToken(String(token ?? "")));
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.meta", targetName: "חיבור", ip: await requestIp() });
+    done();
+    return { message: accounts.length === 1 ? "המפתח עובד. נשאר לבחור את החשבון" : `המפתח עובד, ויש לו ${accounts.length} חשבונות מודעות. בוחרים את של החזרי המס`, data: { accounts } };
+  });
+}
+
+export async function taxMetaAccountsAction(): Promise<ActionResult<{ accounts: AdAccount[] }>> {
+  return run(async () => {
+    await taxUser();
+    return { data: { accounts: await metaRun(() => taxMetaAccounts()) } };
+  });
+}
+
+export async function setTaxMetaAccountAction(id: string): Promise<ActionResult> {
+  return run(async () => {
+    await taxUser();
+    await metaRun(() => setTaxMetaAccount(String(id ?? "").replace(/^act_/, "")));
+    const r = await metaRun(() => syncTaxMeta());
+    done();
+    return { message: `החשבון חובר. נמשכו העלויות של ${r.campaigns} קמפיינים מ-${r.months.length} חודשים` };
+  });
+}
+
+export async function syncTaxMetaAction(): Promise<ActionResult> {
+  return run(async () => {
+    await taxUser();
+    const r = await metaRun(() => syncTaxMeta());
+    done();
+    return { message: r.campaigns ? `העלויות עודכנו: ${r.campaigns} קמפיינים, ₪${r.total.toLocaleString("he-IL")}` : "העלויות עודכנו. אין הוצאה בתקופה הזאת" };
+  });
+}
+
+export async function disconnectTaxMetaAction(): Promise<ActionResult> {
+  return run(async () => {
+    const u = await taxUser();
+    await disconnectTaxMeta();
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.meta", targetName: "ניתוק", ip: await requestIp() });
+    done();
+    return { message: "חשבון המודעות נותק. העלויות שכבר נמשכו נשארות" };
   });
 }

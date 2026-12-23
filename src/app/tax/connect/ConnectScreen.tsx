@@ -4,9 +4,10 @@ import { useState } from "react";
 import { importTaxCsvAction, newTaxKeyAction, setTaxOwnersAction } from "@/app/actions/tax";
 import { useToast } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
+import { MetaCard, type MetaCardState } from "./MetaCard";
 import { sheetScript } from "./sheetScript";
 
-export function ConnectScreen({ url, admins, me }: { url: string | null; base: string; admins: { id: string; name: string; on: boolean }[]; me: string }) {
+export function ConnectScreen({ url, admins, me, meta }: { url: string | null; base: string; admins: { id: string; name: string; on: boolean }[]; me: string; meta: MetaCardState }) {
   const runner = useRunner();
   const toast = useToast();
   const [link, setLink] = useState(url);
@@ -141,6 +142,8 @@ export function ConnectScreen({ url, admins, me }: { url: string | null; base: s
         </div>
 
         <div>
+          <MetaCard state={meta} />
+
           <div className="tx-card">
             <h2>או: לייבא קובץ פעם אחת</h2>
             <p className="tx-muted">
@@ -176,10 +179,8 @@ export function ConnectScreen({ url, admins, me }: { url: string | null; base: s
           </div>
 
           <div className="tx-card">
-            <h2>בקרוב: להעלות קמפיינים מכאן</h2>
-            <p className="tx-muted">
-              השלב הבא: למשוך את העלויות ישר מפייסבוק, ולעצור, להפעיל או לשנות תקציב לקמפיינים מכאן. לזה צריך לחבר את חשבון המודעות של פייסבוק עם הרשאה לניהול מודעות.
-            </p>
+            <h2>בקרוב: לנהל קמפיינים מכאן</h2>
+            <p className="tx-muted">השלב הבא: לעצור, להפעיל או לשנות תקציב לקמפיינים מכאן. לזה המפתח צריך גם הרשאת ניהול מודעות (ads_management).</p>
           </div>
         </div>
       </div>
