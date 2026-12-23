@@ -1,0 +1,181 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { run, type ActionResult } from "@/lib/action";
+import { audit } from "@/lib/audit";
+import { isMonth } from "@/lib/crm/campaigns";
+import { prisma } from "@/lib/db";
+import { parseCsv } from "@/lib/fireberry";
+import { normalizePhone } from "@/lib/phone";
+import { ActionError, isManagement, requestIp, requireActionUser } from "@/lib/session";
+import { isTaxStatus, newTaxKey, setTaxCost, setTaxOwners, takeTaxLead, TAX_STATUS, taxAllowed, taxOwners } from "@/lib/tax";
+
+/** A system administrator whom the tax refunds belong to. */
+async function taxUser() {
+  const u = await requireActionUser();
+  if (!(await taxAllowed(u))) throw new ActionError("אין לך גישה להחזרי המס");
+  return u;
+}
+
+const done = () => revalidatePath("/tax", "layout");
+
+async function lead(id: string) {
+  const l = await prisma.taxLead.findUnique({ where: { id: String(id) } });
+  if (!l) throw new ActionError("הליד לא נמצא");
+  return l;
+}
+
+export async function setTaxStatusAction(id: string, status: string, reason?: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await taxUser();
+    if (!isTaxStatus(status)) throw new ActionError("סטטוס לא מוכר");
+    const l = await lead(id);
+    if (l.status === status && status !== "noans") return { message: "לא היה מה לשנות" };
+    const why = status === "lost" ? String(reason || "אחר").slice(0, 80) : null;
+    await prisma.$transaction([
+      prisma.taxLead.update({
+        where: { id: l.id },
+        // no answer: try again in two hours
+        data: { status, lostReason: why, ...(status === "noans" ? { nextAt: new Date(Date.now() + 2 * 3600_000) } : status === "lost" || status === "refunded" ? { nextAt: null } : {}) },
+      }),
+      prisma.taxNote.create({ data: { leadId: l.id, kind: "status", text: `${TAX_STATUS[status].l}${why ? ` · ${why}` : ""}`, byName: u.name } }),
+    ]);
+    done();
+    return { message: `סומן ״${TAX_STATUS[status].l}״` };
+  });
+}
+
+export async function addTaxNoteAction(id: string, text: string, kind: "note" | "call" = "note"): Promise<ActionResult> {
+  return run(async () => {
+    const u = await taxUser();
+    const t = String(text ?? "").trim();
+    if (!t) throw new ActionError("צריך לכתוב משהו");
+    if (t.length > 8000) throw new ActionError("ההערה ארוכה מדי");
+    const l = await lead(id);
+    await prisma.taxNote.create({ data: { leadId: l.id, kind: kind === "call" ? "call" : "note", text: t, byName: u.name } });
+    await prisma.taxLead.update({ where: { id: l.id }, data: { updatedAt: new Date() } });
+    done();
+    return { message: "נשמר" };
+  });
+}
+
+const money = (v: unknown) => {
+  if (v === "" || v == null) return null;
+  const n = Math.round(Number(String(v).replace(/[,₪\s]/g, "")));
+  if (!Number.isFinite(n) || n < 0 || n > 100_000_000) throw new ActionError("סכום לא תקין");
+  return n;
+};
+
+export async function updateTaxLeadAction(id: string, d: { name?: string; email?: string; refund?: string | number | null; fee?: string | number | null; nextAt?: string | null; campaign?: string }): Promise<ActionResult> {
+  return run(async () => {
+    await taxUser();
+    const l = await lead(id);
+    const data: Record<string, unknown> = {};
+    if (d.name !== undefined) {
+      const n = String(d.name).trim();
+      if (n.length < 2) throw new ActionError("השם קצר מדי");
+      data.name = n.slice(0, 120);
+    }
+    if (d.email !== undefined) data.email = String(d.email).trim().slice(0, 200) || null;
+    if (d.campaign !== undefined) data.campaign = String(d.campaign).trim().slice(0, 200) || null;
+    if (d.refund !== undefined) data.refund = money(d.refund);
+    if (d.fee !== undefined) data.fee = money(d.fee);
+    if (d.nextAt !== undefined) {
+      const t = d.nextAt ? new Date(d.nextAt) : null;
+      if (t && Number.isNaN(t.getTime())) throw new ActionError("תאריך לא תקין");
+      data.nextAt = t;
+    }
+    await prisma.taxLead.update({ where: { id: l.id }, data });
+    done();
+    return { message: "נשמר" };
+  });
+}
+
+export async function addTaxLeadAction(d: { name: string; phone: string; email?: string; campaign?: string; note?: string }): Promise<ActionResult<{ id: string }>> {
+  return run(async () => {
+    const u = await taxUser();
+    const r = await takeTaxLead({ name: d.name, phone: d.phone, email: d.email ?? "", campaign: d.campaign ?? "" }, { by: u.name });
+    if (!r.ok) throw new ActionError(normalizePhone(d.phone) ? "חסרים פרטים" : "מספר הטלפון לא תקין");
+    if (d.note?.trim()) await prisma.taxNote.create({ data: { leadId: r.id, text: d.note.trim().slice(0, 8000), byName: u.name } });
+    done();
+    return { message: r.created ? "הליד נוסף" : "הליד כבר היה. נוסף לו שנכנס שוב", data: { id: r.id } };
+  });
+}
+
+export async function deleteTaxLeadAction(id: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await taxUser();
+    const l = await lead(id);
+    await prisma.taxLead.delete({ where: { id: l.id } });
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.delete", meta: { name: l.name }, ip: await requestIp() });
+    done();
+    return { message: "הליד נמחק" };
+  });
+}
+
+export async function setTaxCostAction(campaign: string, month: string, amount: string | number | null): Promise<ActionResult> {
+  return run(async () => {
+    await taxUser();
+    const c = String(campaign ?? "").trim().slice(0, 200);
+    if (!c) throw new ActionError("צריך שם קמפיין");
+    if (!isMonth(month)) throw new ActionError("חודש לא תקין");
+    await setTaxCost(c, month, money(amount));
+    done();
+    return { message: "העלות נשמרה" };
+  });
+}
+
+export async function newTaxKeyAction(): Promise<ActionResult<{ key: string }>> {
+  return run(async () => {
+    const u = await taxUser();
+    const key = await newTaxKey();
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.key", ip: await requestIp() });
+    done();
+    return { message: "נוצרה כתובת חדשה. הכתובת הקודמת כבר לא עובדת", data: { key } };
+  });
+}
+
+/** Rows of the Google Sheet, downloaded as CSV: each row a lead, by the names in the first row. */
+export async function importTaxCsvAction(text: string): Promise<ActionResult<{ created: number; again: number; failed: number; reasons: string[] }>> {
+  return run(async () => {
+    const u = await taxUser();
+    if (typeof text !== "string" || !text.trim()) throw new ActionError("הקובץ ריק");
+    if (text.length > 15_000_000) throw new ActionError("הקובץ גדול מדי");
+    const rows = parseCsv(text).filter((r) => r.some((c) => c.trim()));
+    if (rows.length < 2) throw new ActionError("אין שורות בקובץ");
+    const head = rows[0].map((h) => h.trim());
+    let created = 0;
+    let again = 0;
+    let failed = 0;
+    const reasons = new Set<string>();
+    for (const r of rows.slice(1, 20_001)) {
+      const body = Object.fromEntries(head.map((h, i) => [h || `col${i}`, r[i] ?? ""]));
+      const dateKey = head.find((h) => /^(created_time|date|תאריך|נוצר|timestamp|time)$/i.test(h.replace(/\s+/g, "_")));
+      const at = dateKey ? new Date(String(body[dateKey])) : null;
+      const res = await takeTaxLead(body, { at: at && !Number.isNaN(at.getTime()) && at.getTime() < Date.now() + 86_400_000 ? at : undefined, by: u.name });
+      if (!res.ok) {
+        failed++;
+        reasons.add(/^Missing phone/.test(res.error) ? "בלי טלפון" : /phone number/.test(res.error) ? "טלפון לא תקין" : "שורה לא תקינה");
+      } else if (res.created) created++;
+      else again++;
+    }
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.import", meta: { created, again, failed }, ip: await requestIp() });
+    done();
+    return { message: `נכנסו ${created} לידים חדשים${again ? `, ${again} כבר היו` : ""}${failed ? `, ${failed} דולגו` : ""}`, data: { created, again, failed, reasons: [...reasons].slice(0, 5) } };
+  });
+}
+
+export async function setTaxOwnersAction(ids: string[]): Promise<ActionResult> {
+  return run(async () => {
+    const u = await taxUser();
+    const list = [...new Set((Array.isArray(ids) ? ids : []).map(String))];
+    if (!list.includes(u.id)) list.unshift(u.id);
+    const users = await prisma.user.findMany({ where: { id: { in: list }, active: true, deletedAt: null }, include: { role: true } });
+    const { permsOfRole } = await import("@/lib/users");
+    const ok = users.filter((x) => isManagement({ permissions: [...permsOfRole(x.role)] })).map((x) => x.id);
+    await setTaxOwners(ok.includes(u.id) ? ok : [u.id, ...ok]);
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.owners", meta: { owners: (await taxOwners()).length }, ip: await requestIp() });
+    done();
+    return { message: "נשמר" };
+  });
+}
