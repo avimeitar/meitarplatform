@@ -548,7 +548,7 @@ async function copyClient(c: FbClient, cp: ClientPlan, b: Bundle, who: (fbId: st
         // Fireberry is where the client was handled since it left: its status there is the current one
         if (c.status) {
           const { status, reason } = mapStatus(c.status);
-          await tx.lead.update({ where: { id: leadId }, data: { status, lostReason: reason } });
+          await tx.lead.update({ where: { id: leadId }, data: { status, subStatus: null, lostReason: reason } });
         }
         stats.restored++;
       }

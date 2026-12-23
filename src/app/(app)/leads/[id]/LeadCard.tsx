@@ -7,6 +7,7 @@ import { addNoteAction, addTaskAction, assignLeadAction, deleteLeadAction, logWh
 import { setConsentAction, setOptOutAction } from "@/app/actions/whatsapp";
 import { Icon, type IconName } from "@/components/Icon";
 import { useLists } from "@/components/ShellData";
+import { extraOf, extraValue } from "@/lib/crm/extraStatus";
 import { MeetingStateSelect } from "@/components/crm/MeetingState";
 import { firstName, initials, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, useMessages, waLink, type SheetLead } from "@/components/crm/Sheets";
@@ -19,7 +20,7 @@ import { MAIN, ST, type LeadStatus } from "@/lib/crm/constants";
 import { dayFull, dayLabel, fD, fT, iso, relTime } from "@/lib/crm/dates";
 
 export type Activity = { id: string; kind: string; direction: string | null; text: string; auto: string | null; tags: string[]; userName: string | null; createdAt: string };
-export type MeetingItem = { id: string; startAt: string; place: string; status: string; confirmed: boolean; projectName: string; setByName: string | null; hostName: string | null; canEdit: boolean };
+export type MeetingItem = { id: string; startAt: string; place: string; status: string; sub: string | null; confirmed: boolean; projectName: string; setByName: string | null; hostName: string | null; canEdit: boolean };
 export type LeadCardData = {
   /** when the server drew the card, so "upcoming" means the same on the server and in the browser */
   renderedAt: string;
@@ -32,6 +33,7 @@ export type LeadCardData = {
   projectId: string;
   projectName: string;
   status: string;
+  sub: string | null;
   lostReason: string | null;
   ownerId: string | null;
   ownerName: string | null;
@@ -61,7 +63,8 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
   const sheets = useLeadSheets();
   const runner = useRunner();
   const toast = useToast();
-  const { reasons } = useLists();
+  const { reasons, leadExtra } = useLists();
+  const extra = extraOf(lead.status, lead.sub, leadExtra);
   const [lostOpen, setLostOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("note");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -77,7 +80,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
     if (!perms.edit) return;
     if (s === "lost") return setLostOpen((v) => !v);
     setLostOpen(false);
-    if (s === lead.status && s !== "noans") return;
+    if (s === lead.status && s !== "noans" && !extra) return;
     if (s === "won") return sheets.won(sl);
     runner(setLeadStatusAction(lead.id, s));
   }
@@ -182,7 +185,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
               <button key={s} type="button" className={"exit " + (on ? "on " + ST[s].c : "")} aria-pressed={on && s !== "noans"} disabled={!perms.edit} onClick={() => setStatus(s)}>
                 {/* already "אין מענה": the button logs one more try, and says so */}
                 {on && s === "noans" ? "עוד ניסיון בלי מענה" : ST[s].l}
-                {on && s === "lost" && lead.lostReason ? `: ${lead.lostReason}` : ""}
+                {on && s === "lost" && lead.lostReason && !extra ? `: ${lead.lostReason}` : ""}
               </button>
             );
           })}
@@ -193,6 +196,31 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
             </span>
           )}
         </div>
+        {leadExtra.length > 0 && (
+          <div className="exits">
+            <span className="muted">סטטוס שלכם:</span>
+            {leadExtra.map((x) => {
+              const on = extra?.id === x.id;
+              return (
+                <button
+                  key={x.id}
+                  type="button"
+                  className={"exit " + (on ? "on " + (ST[x.base as LeadStatus]?.c ?? "") : "")}
+                  aria-pressed={on}
+                  disabled={!perms.edit}
+                  title={`מתנהג כמו ״${ST[x.base as LeadStatus]?.l ?? x.base}״`}
+                  onClick={() => {
+                    if (on) return;
+                    setLostOpen(false);
+                    runner(setLeadStatusAction(lead.id, extraValue(x.id)));
+                  }}
+                >
+                  {x.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {lostOpen && (
           <div className="reasons" role="group" aria-label="סיבה">
             {reasons.map((r) => (
@@ -391,7 +419,7 @@ function Details({ lead, projects, people, perms }: { lead: LeadCardData; projec
         </dd>
         <dt>סטטוס</dt>
         <dd>
-          <StatusPill status={lead.status} />
+          <StatusPill status={lead.status} sub={lead.sub} />
         </dd>
         <dt>מנהל לקוח</dt>
         <dd>

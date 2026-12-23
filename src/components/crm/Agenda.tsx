@@ -38,8 +38,8 @@ export function Agenda({ items }: { items: AgendaItem[] }) {
                     <b>{m.leadName}</b>
                     <small>{[m.projectName, m.place].filter(Boolean).join(", ")}</small>
                   </Link>
-                  {m.status !== "set" ? (
-                    <MeetingStatePill status={m.status} confirmed={m.confirmed} />
+                  {m.status !== "set" || m.sub ? (
+                    <MeetingStatePill status={m.status} confirmed={m.confirmed} sub={m.sub} />
                   ) : (
                     <span className={"cf-ic" + (m.confirmed ? " on" : "")} title={m.confirmed ? "הגעה אושרה" : "הגעה לא אושרה"}>
                       <Icon name="cc" />

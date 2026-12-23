@@ -30,6 +30,66 @@ d("CRM rules on a real database", () => {
     return result;
   }
 
+  it("statuses a manager adds: shown by name, behaving like the built-in one, and gone with any other change", async () => {
+    const { saveList } = await import("@/lib/lists");
+    const { leadStatusName, extraOf } = await import("@/lib/crm/extraStatus");
+    const mortgage = { id: "mort01", name: "ממתין לאישור משכנתא", base: "process" };
+    const cold = { id: "cold01", name: "התקרר", base: "lost" };
+    const waiting = { id: "wait01", name: "התקיימה, ממתינים לתשובה", base: "held" };
+    await saveList("leadExtra", [mortgage, cold, { id: "bad", name: "", base: "process" }]);
+    await saveList("meetingExtra", [waiting]);
+    const lists = await (await import("@/lib/lists")).getLists();
+    expect(lists.leadExtra.map((x) => x.id)).toEqual(["mort01", "cold01"]);
+
+    const { leadId } = await newLead("+972500000909");
+    await undo.withUndo(by.id, "x", (tx, rec) => crm.setLeadStatus(tx, rec, leadId, "process", by.id, { sub: mortgage }));
+    let l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus]).toEqual(["process", "mort01"]);
+    expect(leadStatusName(l.status, l.subStatus, lists.leadExtra)).toBe("ממתין לאישור משכנתא");
+    let last = await prisma.activity.findFirstOrThrow({ where: { leadId, kind: "status" }, orderBy: { createdAt: "desc" } });
+    expect(last.text).toBe("הסטטוס השתנה מ״חדש״ ל״ממתין לאישור משכנתא״");
+    // still an open client: in the queue's statuses
+    const { OPEN_STATUSES } = await import("@/lib/crm/constants");
+    expect(OPEN_STATUSES).toContain(l.status);
+
+    // a meeting with an added status; booking it takes the client to "נקבעה פגישה", which takes the added one off
+    const start = new Date(Date.now() - 3600_000);
+    const { result: m } = await undo.withUndo(by.id, "book", (tx, rec) => crm.bookMeeting(tx, rec, leadId, by, { start, place: "זום", direct: true }));
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus]).toEqual(["meet", null]);
+    const r = await undo.withUndo(by.id, "x", (tx, rec) => crm.setMeetingStatus(tx, rec, m.id, "held", by, waiting));
+    expect(r.result).toContain("התקיימה, ממתינים לתשובה");
+    let mt = await prisma.meeting.findUniqueOrThrow({ where: { id: m.id } });
+    expect([mt.status, mt.subStatus]).toEqual(["held", "wait01"]);
+    // it behaves like "held": the client went to "התקיימה פגישה" with a follow-up call
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect(l.status).toBe("held");
+    expect(await prisma.task.count({ where: { leadId, auto: "follow", done: false } })).toBe(1);
+    // the built-in "held" again: only the added one goes, nothing else happens twice
+    await undo.withUndo(by.id, "x", (tx, rec) => crm.setMeetingStatus(tx, rec, m.id, "held", by));
+    mt = await prisma.meeting.findUniqueOrThrow({ where: { id: m.id } });
+    expect([mt.status, mt.subStatus]).toEqual(["held", null]);
+    expect(await prisma.task.count({ where: { leadId, auto: "follow", done: false } })).toBe(1);
+    expect(extraOf("held", "wait01", lists.meetingExtra)?.name).toBe("התקיימה, ממתינים לתשובה");
+    expect(extraOf("set", "wait01", lists.meetingExtra)).toBeNull();
+
+    // a closed one: like "לא רלוונטי", the reason is its name
+    const { result: msg } = await undo.withUndo(by.id, "x", (tx, rec) => crm.logLost(tx, rec, leadId, by, cold.name, false, cold));
+    expect(msg).toBe("סומן ״התקרר״");
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus, l.lostReason]).toEqual(["lost", "cold01", "התקרר"]);
+    last = await prisma.activity.findFirstOrThrow({ where: { leadId, kind: "status" }, orderBy: { createdAt: "desc" } });
+    expect(last.text).toBe("הסטטוס השתנה מ״התקיימה פגישה״ ל״התקרר״");
+
+    // undo brings the added status back with the built-in one
+    const { undoId } = await undo.withUndo(by.id, "x", (tx, rec) => crm.setLeadStatus(tx, rec, leadId, "follow", by.id));
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: leadId } })).subStatus).toBeNull();
+    await undo.undo(by.id, undoId!);
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus]).toEqual(["lost", "cold01"]);
+    await prisma.setting.deleteMany({ where: { key: { in: ["statuses.lead", "statuses.meeting"] } } });
+  });
+
   it("a second inquiry from the same phone joins the existing lead", async () => {
     const a = await newLead("+972500000101");
     const b = await newLead("+972500000101");

@@ -4,11 +4,12 @@ import { cache } from "react";
 import { MANUAL_SOURCES, MEETING_STATE_ORDER, MEETING_STATES, REASONS, TASK_STATE_ORDER, TASK_STATES, type MeetingState, type TaskState } from "./crm/constants";
 import { cleanTemplates, DEFAULT_TEMPLATES, type WaTemplate } from "./crm/messages";
 import { prisma } from "./db";
+import { cleanExtras, LEAD_BASES, MEETING_BASES, type ExtraStatus } from "./crm/extraStatus";
 
 export type Reason = { label: string; junk: boolean };
-export type Lists = { sources: string[]; reasons: Reason[]; meeting: Record<MeetingState, string>; task: Record<TaskState, string>; messages: WaTemplate[] };
+export type Lists = { sources: string[]; reasons: Reason[]; meeting: Record<MeetingState, string>; task: Record<TaskState, string>; messages: WaTemplate[]; leadExtra: ExtraStatus[]; meetingExtra: ExtraStatus[] };
 
-export const LIST_KEYS = { sources: "lists.sources", reasons: "lists.reasons", meeting: "labels.meeting", task: "labels.task", messages: "templates.whatsapp" } as const;
+export const LIST_KEYS = { sources: "lists.sources", reasons: "lists.reasons", meeting: "labels.meeting", task: "labels.task", messages: "templates.whatsapp", leadExtra: "statuses.lead", meetingExtra: "statuses.meeting" } as const;
 
 /** Reasons that mean the lead was never real: it denies asking, or the number is wrong. */
 const JUNK_DEFAULT = ["הכחשת פנייה", "מספר לא תקין"];
@@ -19,6 +20,8 @@ export const DEFAULT_LISTS: Lists = {
   meeting: Object.fromEntries(MEETING_STATE_ORDER.map((s) => [s, MEETING_STATES[s].l])) as Record<MeetingState, string>,
   task: Object.fromEntries(TASK_STATE_ORDER.map((s) => [s, TASK_STATES[s].l])) as Record<TaskState, string>,
   messages: DEFAULT_TEMPLATES,
+  leadExtra: [],
+  meetingExtra: [],
 };
 
 export const cleanItem = (s: unknown, max = 40) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -44,6 +47,8 @@ export const getLists = cache(async (): Promise<Lists> => {
     meeting: labels(v(LIST_KEYS.meeting), DEFAULT_LISTS.meeting),
     task: labels(v(LIST_KEYS.task), DEFAULT_LISTS.task),
     messages: v(LIST_KEYS.messages) === undefined ? DEFAULT_TEMPLATES : cleanTemplates(v(LIST_KEYS.messages)),
+    leadExtra: cleanExtras(v(LIST_KEYS.leadExtra), LEAD_BASES),
+    meetingExtra: cleanExtras(v(LIST_KEYS.meetingExtra), MEETING_BASES),
   };
 });
 
@@ -53,5 +58,5 @@ export async function saveList(kind: keyof typeof LIST_KEYS, value: unknown): Pr
 }
 
 /** What the browser needs: the reasons as plain names. */
-export type ClientLists = { sources: string[]; reasons: string[]; meeting: Record<MeetingState, string>; task: Record<TaskState, string>; messages: WaTemplate[] };
-export const toClient = (l: Lists): ClientLists => ({ sources: l.sources, reasons: l.reasons.map((r) => r.label), meeting: l.meeting, task: l.task, messages: l.messages });
+export type ClientLists = { sources: string[]; reasons: string[]; meeting: Record<MeetingState, string>; task: Record<TaskState, string>; messages: WaTemplate[]; leadExtra: ExtraStatus[]; meetingExtra: ExtraStatus[] };
+export const toClient = (l: Lists): ClientLists => ({ sources: l.sources, reasons: l.reasons.map((r) => r.label), meeting: l.meeting, task: l.task, messages: l.messages, leadExtra: l.leadExtra, meetingExtra: l.meetingExtra });

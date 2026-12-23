@@ -11,10 +11,7 @@ export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? name;
 }
 
-export function StatusPill({ status }: { status: string }) {
-  const s = ST[status as LeadStatus];
-  return <span className={"st-pill " + (s?.c ?? "")}>{s?.l ?? status}</span>;
-}
+export { StatusPill } from "./StatusPill";
 
 export function MeetingPill({ status }: { status: string }) {
   const s = MS[status as MeetingStatus];
