@@ -29,7 +29,11 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   if (!hasDatabase()) return reply(503, { ok: false, error: "not ready" });
-  const given = keyOf(apiKeyFromRequest(req.headers, new URL(req.url)));
+  // a tx_ key in the address wins over a header that isn't one (a stale value a proxy keeps adding)
+  const url = new URL(req.url);
+  const header = keyOf(apiKeyFromRequest(req.headers, url));
+  const inUrl = keyOf(url.searchParams.get("key"));
+  const given = header?.startsWith("tx_") ? header : (inUrl ?? header);
   if (!(await taxKeyMatches(given)))
     // which of the two: nothing came, or something that isn't the key (its shape only, never the value)
     return reply(401, { ok: false, error: given ? `wrong key (${given.length} characters, ${given.startsWith("tx_") ? "starts with tx_" : "does not start with tx_"})` : "no key came" });
