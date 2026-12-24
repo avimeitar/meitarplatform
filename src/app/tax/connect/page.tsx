@@ -2,7 +2,7 @@ import { appBaseURL } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getCurrentUser, isManagement } from "@/lib/session";
 import { taxKey, taxOwners } from "@/lib/tax";
-import { taxMetaState } from "@/lib/taxMeta";
+import { metaCostsPushedAt, taxMetaState } from "@/lib/taxMeta";
 import { taxSheets } from "@/lib/taxSheets";
 import { permsOfRole } from "@/lib/users";
 import { ConnectScreen } from "./ConnectScreen";
@@ -10,7 +10,7 @@ import { ConnectScreen } from "./ConnectScreen";
 export const metadata = { title: "חיבור ויבוא" };
 
 export default async function TaxConnect() {
-  const [key, owners, users, me, meta, hasToken, sheets] = await Promise.all([
+  const [key, owners, users, me, meta, hasToken, sheets, pushedAt] = await Promise.all([
     taxKey(),
     taxOwners(),
     prisma.user.findMany({
@@ -22,6 +22,7 @@ export default async function TaxConnect() {
     taxMetaState(),
     prisma.setting.count({ where: { key: "tax.meta" } }),
     taxSheets(),
+    metaCostsPushedAt(),
   ]);
   const admins = users
     .filter((u) => isManagement({ permissions: [...permsOfRole(u.role)] }))
@@ -37,6 +38,7 @@ export default async function TaxConnect() {
         ...meta,
         hasToken: hasToken > 0,
         syncedAt: meta.syncedAt?.toISOString() ?? null,
+        pushedAt: pushedAt?.toISOString() ?? null,
       }}
       sheets={sheets.map((s) => ({
         id: s.id,

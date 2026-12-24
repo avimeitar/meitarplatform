@@ -1240,6 +1240,31 @@ d("tax refunds: costs from the ad account on Facebook", () => {
     expect((await tax.taxReport("2026-12", now)).lines.find((l) => l.campaign === "שכירים")?.cost).toBe(1500);
   });
 
+  it("costs sent from outside (the daily pull through Claude) need the key, replace their months and leave typed ones", async () => {
+    const tax = await import("@/lib/tax");
+    const { POST } = await import("@/app/api/tax/costs/route");
+    const key = await tax.newTaxKey();
+    const send = (body: unknown, k: string | null = key) =>
+      POST(new Request("http://x/api/tax/costs", { method: "POST", headers: { "content-type": "application/json", ...(k ? { authorization: `Bearer ${k}` } : {}) }, body: JSON.stringify(body) }));
+    expect((await send({ months: ["2027-01"], costs: [] }, null)).status).toBe(401);
+    expect((await send({ months: ["2027-01"], costs: [] }, key + "x")).status).toBe(401);
+    expect((await send({ months: ["bad"], costs: [] })).status).toBe(400);
+    expect((await send({ months: ["2027-01"], costs: [{ campaign: "x", month: "2027-02", amount: 1 }] })).status).toBe(400);
+    await tax.setTaxCost("ידני ינואר", "2027-01", 70);
+    const ok = await send({ months: ["2027-01"], costs: [{ campaign: "עברית", month: "2027-01", amount: 1522.35 }, { campaign: "טריגרים", month: "2027-01", amount: "484.04" }] });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, total: 2006, campaigns: 2 });
+    // the next day: a campaign Facebook no longer reports goes, the typed one stays
+    await send({ months: ["2027-01"], costs: [{ campaign: "עברית", month: "2027-01", amount: 1600 }] });
+    const jan = await prisma.taxCost.findMany({ where: { month: "2027-01" }, orderBy: { campaign: "asc" } });
+    expect(jan.map((c) => [c.campaign, c.amount, c.source])).toEqual([
+      ["ידני ינואר", 70, "manual"],
+      ["עברית", 1600, "meta"],
+    ]);
+    const m = await import("@/lib/taxMeta");
+    expect(await m.metaCostsPushedAt()).toBeInstanceOf(Date);
+  });
+
   it("a failure is kept and shown, and opening the pages does not ask Facebook again right away", async () => {
     const m = await import("@/lib/taxMeta");
     fail = { code: 190, message: "Error validating access token" };

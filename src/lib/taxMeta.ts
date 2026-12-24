@@ -7,6 +7,7 @@ import { metaConfig, openToken, sealToken } from "./meta";
 import { createHmac } from "node:crypto";
 
 const KEY = "tax.meta";
+const PUSH_KEY = "tax.meta.pushedAt";
 const GRAPH = "v23.0";
 /** Opening the tax refunds pulls again when the last pull is older than this. */
 export const TAX_META_STALE_MS = 30 * 60_000;
@@ -149,23 +150,50 @@ export async function syncTaxMeta(now = new Date()): Promise<SyncResult> {
     }
     const months: string[] = [];
     for (let m = first; m <= thisMonth; m = shiftMonth(m, 1)) months.push(m);
-    let total = 0;
-    await prisma.$transaction(async (tx) => {
-      // what Facebook no longer reports for these months goes (spend 0); what was typed by hand stays
-      await tx.taxCost.deleteMany({ where: { month: { in: months }, source: "meta" } });
-      for (const [k, spend] of sums) {
-        const [month, campaign] = [k.slice(0, 7), k.slice(8)];
-        const amount = Math.round(spend);
-        total += amount;
-        await tx.taxCost.upsert({ where: { campaign_month: { campaign, month } }, update: { amount, source: "meta" }, create: { campaign, month, amount, source: "meta" } });
-      }
-    });
+    const total = await putMetaCosts(months, sums);
     await save({ ...s, syncedAt: now.toISOString(), triedAt: now.toISOString(), error: null });
     return { months, campaigns: new Set([...sums.keys()].map((k) => k.slice(8))).size, total };
   } catch (e) {
     await save({ ...s, triedAt: now.toISOString(), error: e instanceof Error ? e.message : String(e) });
     throw e;
   }
+}
+
+/**
+ * Facebook's numbers for whole months into TaxCost: what Facebook no longer reports for those months goes, what was
+ * typed by hand stays unless Facebook has a number for it. `sums` is "YYYY-MM|campaign" → spend. Returns the total.
+ */
+export async function putMetaCosts(months: string[], sums: Map<string, number>): Promise<number> {
+  let total = 0;
+  await prisma.$transaction(async (tx) => {
+    await tx.taxCost.deleteMany({ where: { month: { in: months }, source: "meta" } });
+    for (const [k, spend] of sums) {
+      const [month, campaign] = [k.slice(0, 7), k.slice(8)];
+      if (!months.includes(month)) continue;
+      const amount = Math.round(spend);
+      total += amount;
+      await tx.taxCost.upsert({ where: { campaign_month: { campaign, month } }, update: { amount, source: "meta" }, create: { campaign, month, amount, source: "meta" } });
+    }
+  });
+  return total;
+}
+
+/** Costs sent from outside (a daily pull through Claude's Facebook connection): kept as "meta", and said when. */
+export async function takeMetaCosts(rows: { campaign: string; month: string; amount: number }[], months: string[], now = new Date()): Promise<{ total: number; campaigns: number }> {
+  const sums = new Map<string, number>();
+  for (const r of rows) {
+    const k = `${r.month}|${r.campaign}`;
+    sums.set(k, (sums.get(k) ?? 0) + r.amount);
+  }
+  const total = await putMetaCosts(months, sums);
+  await prisma.setting.upsert({ where: { key: PUSH_KEY }, update: { value: now.toISOString() }, create: { key: PUSH_KEY, value: now.toISOString() } });
+  return { total, campaigns: new Set(rows.map((r) => r.campaign)).size };
+}
+
+/** When costs were last sent from outside, if ever. */
+export async function metaCostsPushedAt(): Promise<Date | null> {
+  const r = await prisma.setting.findUnique({ where: { key: PUSH_KEY } });
+  return typeof r?.value === "string" ? new Date(r.value) : null;
 }
 
 /** On opening the tax refunds: pull again if it has been a while. Never throws; the error is kept and shown. */

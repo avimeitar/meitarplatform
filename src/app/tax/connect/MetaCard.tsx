@@ -5,7 +5,7 @@ import { disconnectTaxMetaAction, setTaxMetaAccountAction, setTaxMetaTokenAction
 import { useRunner } from "@/components/ui/useRunner";
 import type { AdAccount } from "@/lib/taxMeta";
 
-export type MetaCardState = { connected: boolean; hasToken: boolean; accountName: string | null; account: string | null; currency: string | null; syncedAt: string | null; error: string | null };
+export type MetaCardState = { pushedAt?: string | null; connected: boolean; hasToken: boolean; accountName: string | null; account: string | null; currency: string | null; syncedAt: string | null; error: string | null };
 
 const when = (iso: string) => new Date(iso).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -70,6 +70,11 @@ export function MetaCard({ state }: { state: MetaCardState }) {
   return (
     <div className="tx-card" style={{ borderColor: "#2A5A43" }}>
       <h2>לחבר את חשבון המודעות בפייסבוק</h2>
+      {state.pushedAt && (
+        <p className="tx-ok">
+          העלויות מגיעות עכשיו פעם ביום דרך Claude, מהחשבון בפייסבוק. התקבלו לאחרונה: {when(state.pushedAt)}. מפתח משלה לחשבון, למטה, יעדכן אותן כל חצי שעה, אבל הוא לא חובה.
+        </p>
+      )}
       <p className="tx-muted">כך העלויות של כל קמפיין נמשכות לבד, ולא צריך להקליד אותן. מספיקה הרשאת קריאה בלבד: אי אפשר לשנות דבר בקמפיינים עם המפתח הזה.</p>
       {!accounts ? (
         <>
