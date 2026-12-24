@@ -9,7 +9,7 @@ import { normalizePhone } from "@/lib/phone";
 export type TplCategory = "MARKETING" | "UTILITY";
 export type ButtonKind = "reply" | "optout" | "url" | "phone";
 /** What a quick reply does when the client taps it, beyond showing in the conversation. */
-export type ButtonAct = "call" | "when" | "lost";
+export type ButtonAct = "call" | "when" | "lost" | "confirm" | "reschedule" | "noparking";
 export type TplButton = { kind: ButtonKind; text: string; url?: string; phone?: string; act?: ButtonAct };
 export type TplContent = {
   title: string;
@@ -44,7 +44,14 @@ export const BUTTON_LABEL: Record<ButtonKind, string> = { reply: "תשובה מ�
 export const OPTOUT_PAYLOAD = "OPTOUT";
 
 /** Quick replies that do something: the client manager is asked to call now, the client picks when, or says it is no longer relevant. */
-export const BUTTON_ACTS: Record<ButtonAct, string> = { call: "בקשה שנתקשר עכשיו", when: "הלקוח בוחר מתי נוח שנחזור", lost: "כבר לא רלוונטי (הלקוח בוחר סיבה)" };
+export const BUTTON_ACTS: Record<ButtonAct, string> = {
+  call: "בקשה שנתקשר עכשיו",
+  when: "הלקוח בוחר מתי נוח שנחזור",
+  lost: "כבר לא רלוונטי (הלקוח בוחר סיבה)",
+  confirm: "אישור הגעה לפגישה (הסטטוס מתעדכן)",
+  reschedule: "בקשה לשנות את מועד הפגישה",
+  noparking: "לא צריך חנייה",
+};
 export const isButtonAct = (x: unknown): x is ButtonAct => typeof x === "string" && Object.prototype.hasOwnProperty.call(BUTTON_ACTS, x);
 /** The answers taps carry: "ACT:call", and from the choices that follow, "ACT:at:<time>" and "ACT:why:<n>". */
 export const ACT_PREFIX = "ACT:";
@@ -57,6 +64,7 @@ export const LEAD_FIELDS = [
   { key: "פרויקט", label: "הפרויקט של הלקוח", example: "מטרו רעננה", fallback: "הפרויקטים שלנו" },
   { key: "יום", label: "יום הפגישה הקרובה של הלקוח", example: "שלישי 18.11", fallback: "" },
   { key: "שעה", label: "שעת הפגישה הקרובה של הלקוח", example: "10:00", fallback: "" },
+  { key: "רכב", label: "מספר הרכב שנרשם לפגישה הקרובה", example: "12-345-67", fallback: "" },
 ] as const;
 export type LeadFieldKey = (typeof LEAD_FIELDS)[number]["key"];
 export const leadField = (k: string) => LEAD_FIELDS.find((f) => f.key === k);
@@ -311,7 +319,7 @@ export const cleanParam = (v: unknown) =>
 const first = (name: string | null | undefined) => (name ?? "").trim().split(/\s+/)[0] ?? "";
 
 /** A client's own value for each of the system's fields. */
-export function leadValues(x: { name: string; owner?: string | null; project?: string | null; sender?: string | null; meetingAt?: Date | null }): Record<LeadFieldKey, string> {
+export function leadValues(x: { name: string; owner?: string | null; project?: string | null; sender?: string | null; meetingAt?: Date | null; car?: string | null }): Record<LeadFieldKey, string> {
   const m = x.meetingAt ?? null;
   return {
     לקוח: /\p{L}/u.test(first(x.name)) ? first(x.name) : "",
@@ -320,6 +328,7 @@ export function leadValues(x: { name: string; owner?: string | null; project?: s
     פרויקט: (x.project ?? "").trim(),
     יום: m ? `${WD[m.getDay()]} ${fD(m)}` : "",
     שעה: m ? fT(m) : "",
+    רכב: (x.car ?? "").trim(),
   };
 }
 

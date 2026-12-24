@@ -15,7 +15,7 @@ import { waErrorInfo } from "@/lib/whatsapp/errors";
 import { getRules, inHours, type WaRules } from "@/lib/whatsapp/rules";
 import { fillBody, leadValues, orderButtons, parseButtons, resolveParams, sendComponents } from "@/lib/whatsapp/templates";
 
-export const AUTO_KEYS = ["welcome", "meetSet", "meetDayBefore", "meet2h", "noAnswer", "afterMeet", "slowLead", "daily"] as const;
+export const AUTO_KEYS = ["welcome", "meetSet", "meetDayBefore", "meetMorning", "meet2h", "noAnswer", "afterMeet", "slowLead", "daily"] as const;
 export type AutoKey = (typeof AUTO_KEYS)[number];
 export const isAutoKey = (k: string): k is AutoKey => (AUTO_KEYS as readonly string[]).includes(k);
 
@@ -23,7 +23,13 @@ export const isAutoKey = (k: string): k is AutoKey => (AUTO_KEYS as readonly str
 export const AUTOS: Record<AutoKey, { title: string; when: string; wa: boolean; hint?: string }> = {
   welcome: { title: "הודעת פתיחה לליד חדש", when: "מיד כשנכנס ליד חדש, בשעות השליחה", wa: true, hint: "למשל: שלום {לקוח}, קיבלנו את פנייתך לגבי {פרויקט}. {מנהל הלקוח} יחזור אליך בהקדם" },
   meetSet: { title: "אישור פגישה", when: "כשנקבעת פגישה או כשהמועד שלה משתנה", wa: true, hint: "צריכה לכלול את {יום} ואת {שעה}" },
-  meetDayBefore: { title: "תזכורת יום לפני הפגישה", when: "ביום שלפני הפגישה, בשעות השליחה", wa: true, hint: "צריכה לכלול את {יום} ואת {שעה}" },
+  meetDayBefore: {
+    title: "תזכורת יום לפני הפגישה",
+    when: "יום לפני הפגישה בשעה 16:00 (לפגישה ביום ראשון: ביום שישי ב-12:00)",
+    wa: true,
+    hint: "שתי תבניות: אחת למי שכבר נרשם לו מספר רכב (עם {רכב}), ואחת שמבקשת מספר רכב. הלקוח מאשר הגעה ב-1 או בכפתור, ומספר רכב שהוא כותב נרשם בפגישה",
+  },
+  meetMorning: { title: "תזכורת בבוקר הפגישה", when: "ביום הפגישה בשעה 9:00", wa: true, hint: "צריכה לכלול את {שעה}" },
   meet2h: { title: "תזכורת שעתיים לפני הפגישה", when: "שעתיים לפני מועד הפגישה", wa: true, hint: "צריכה לכלול את {שעה}" },
   noAnswer: {
     title: "פנייה ללקוח שלא ענה",
@@ -41,6 +47,9 @@ const ANY_HOUR: AutoKey[] = ["meetSet", "meet2h"];
 
 /** steps: the template of each message in a run of several (the messages to a client who didn't answer); templateId is the first. */
 export type AutoState = { on: boolean; templateId: string | null; since: string | null; steps: (string | null)[] };
+
+/** How many templates each automation keeps: the messages to a client who didn't answer, and the day-before reminder (with a car number, and without). */
+export const STEP_COUNT: Partial<Record<AutoKey, number>> = { noAnswer: NA_STEPS, meetDayBefore: 2 };
 export type AutoConfig = Record<AutoKey, AutoState>;
 export const AUTO_KEY = "automations";
 
@@ -51,7 +60,7 @@ export function cleanAutoConfig(raw: unknown): AutoConfig {
     const v = r[k] ?? {};
     const id = (x: unknown) => (typeof x === "string" && x ? x : null);
     const templateId = id(v.templateId);
-    const steps = k === NO_ANSWER ? Array.from({ length: NA_STEPS }, (_, i) => (i === 0 ? templateId : id(Array.isArray(v.steps) ? v.steps[i] : null))) : [];
+    const steps = Array.from({ length: STEP_COUNT[k] ?? 0 }, (_, i) => (i === 0 ? templateId : id(Array.isArray(v.steps) ? v.steps[i] : null)));
     out[k] = { on: v.on === true, templateId, since: typeof v.since === "string" ? v.since : null, steps };
   }
   return out;
@@ -66,7 +75,7 @@ export async function getAutoConfig(): Promise<AutoConfig> {
 export async function setAuto(key: AutoKey, next: { on: boolean; templateId: string | null; steps?: (string | null)[] }, now = new Date()): Promise<AutoConfig> {
   const cfg = await getAutoConfig();
   const was = cfg[key];
-  const steps = key === NO_ANSWER ? Array.from({ length: NA_STEPS }, (_, i) => (i === 0 ? next.templateId : (next.steps?.[i] ?? was.steps[i] ?? null))) : [];
+  const steps = Array.from({ length: STEP_COUNT[key] ?? 0 }, (_, i) => (i === 0 ? next.templateId : next.steps ? (next.steps[i] ?? null) : (was.steps[i] ?? null)));
   cfg[key] = { on: next.on, templateId: next.templateId, since: next.on ? (was.on && was.since ? was.since : now.toISOString()) : null, steps };
   await prisma.setting.upsert({ where: { key: AUTO_KEY }, create: { key: AUTO_KEY, value: cfg as never }, update: { value: cfg as never } });
   return cfg;
@@ -74,13 +83,30 @@ export async function setAuto(key: AutoKey, next: { on: boolean; templateId: str
 
 // ---------------------------------------------------------------- when each one is due (pure, tested)
 
-/** The day before the meeting (Israel dates), and the meeting still ahead. */
+/**
+ * The day before the meeting from 16:00 (Israel time), the meeting still ahead. A meeting on Sunday is reminded on
+ * Friday from 12:00, not on Saturday.
+ */
 export function dayBeforeDue(startAt: Date, now: Date): boolean {
   if (startAt <= now) return false;
   const d = wall(startAt);
-  const prev = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+  let prev = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+  let hour = 16;
+  if (prev.getDay() === 6) {
+    prev = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 2);
+    hour = 12;
+  }
   const n = wall(now);
-  return prev.getFullYear() === n.getFullYear() && prev.getMonth() === n.getMonth() && prev.getDate() === n.getDate();
+  const sameDate = prev.getFullYear() === n.getFullYear() && prev.getMonth() === n.getMonth() && prev.getDate() === n.getDate();
+  return sameDate && n.getHours() >= hour;
+}
+
+/** The morning of the meeting, from 9:00 (Israel time), the meeting still ahead. */
+export function morningDue(startAt: Date, now: Date): boolean {
+  if (startAt <= now) return false;
+  const d = wall(startAt);
+  const n = wall(now);
+  return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate() && n.getHours() >= 9;
 }
 
 /** In the two hours before the meeting. */
@@ -125,7 +151,7 @@ const runExists = (key: string, since: Date) => prisma.automationRun.findFirst({
 type Tpl = NonNullable<Awaited<ReturnType<typeof prisma.waTemplate.findUnique>>>;
 
 /** Sends an approved template to the client's number, keeps it in the conversation and on the card. No person sent it. */
-export async function sendAutoTemplate(leadId: string, t: Tpl, label: string, meetingAt: Date | null): Promise<Outcome> {
+export async function sendAutoTemplate(leadId: string, t: Tpl, label: string, meetingAt: Date | null, meeting?: { sender?: string | null; car?: string | null }): Promise<Outcome> {
   const cfg = waConfig();
   if (!cfg) return { status: "SKIPPED", detail: "המספר העסקי לא מחובר" };
   if (t.status !== "APPROVED") return { status: "SKIPPED", detail: `התבנית ״${t.title}״ לא מאושרת` };
@@ -135,7 +161,8 @@ export async function sendAutoTemplate(leadId: string, t: Tpl, label: string, me
     if (lead.optOutAt) return { status: "SKIPPED", detail: "ביקש הסרה מהודעות שיווקיות" };
     if (!lead.consent) return { status: "SKIPPED", detail: "אין אישור לקבל הודעות שיווקיות" };
   }
-  const own = leadValues({ name: lead.name, owner: lead.owner?.name, project: lead.project?.name, sender: lead.owner?.name, meetingAt });
+  // {נציג}: who set the meeting, for the messages about it; otherwise the client manager
+  const own = leadValues({ name: lead.name, owner: lead.owner?.name, project: lead.project?.name, sender: meeting?.sender || lead.owner?.name, meetingAt, car: meeting?.car });
   const { params, values, missing } = resolveParams(t.body, own);
   if (missing.length) return { status: "SKIPPED", detail: `אין ערך לשדה ${missing.map((m) => `{${m}}`).join(", ")}` };
   const buttons = parseButtons(t.buttons);
@@ -177,20 +204,24 @@ type Ctx = { now: Date; cfg: AutoConfig; rules: WaRules; tpl: Map<string, Tpl>; 
 
 const sinceOf = (s: AutoState) => (s.since ? new Date(s.since) : new Date());
 
-async function waStep(ctx: Ctx, key: AutoKey, items: { key: string; leadId: string; meetingId?: string; meetingAt: Date | null; skip?: string | null }[]) {
+type Item = { key: string; leadId: string; meetingId?: string; meetingAt: Date | null; skip?: string | null; sender?: string | null; car?: string | null; step?: number };
+
+async function waStep(ctx: Ctx, key: AutoKey, items: Item[]) {
   const s = ctx.cfg[key];
-  const t = s.templateId ? ctx.tpl.get(s.templateId) : null;
-  if (!t) return;
   if (!ANY_HOUR.includes(key) && !ctx.inHours) return;
   for (const it of items) {
-    await once(it.key, key, { leadId: it.leadId, meetingId: it.meetingId }, async () => (it.skip ? { status: "SKIPPED", detail: it.skip } : sendAutoTemplate(it.leadId, t, AUTOS[key].title, it.meetingAt)));
+    // the step's own template (the day-before reminder without a car number), or the automation's
+    const id = it.step ? s.steps[it.step] : s.templateId;
+    const t = id ? ctx.tpl.get(id) : null;
+    if (!t) continue;
+    await once(it.key, key, { leadId: it.leadId, meetingId: it.meetingId }, async () => (it.skip ? { status: "SKIPPED", detail: it.skip } : sendAutoTemplate(it.leadId, t, AUTOS[key].title, it.meetingAt, { sender: it.sender, car: it.car })));
   }
 }
 
 /** Imported from Fireberry: history, not something that just happened. */
 const notImportedLead = { NOT: { inquiries: { some: { payload: { path: ["fireberry"], equals: true } } } } };
 
-const meetingSelect = { id: true, leadId: true, startAt: true, createdAt: true, updatedAt: true } as const;
+const meetingSelect = { id: true, leadId: true, startAt: true, createdAt: true, updatedAt: true, carNumber: true, setBy: { select: { name: true } } } as const;
 
 async function welcome(ctx: Ctx) {
   const since = later(sinceOf(ctx.cfg.welcome), new Date(ctx.now.getTime() - 3 * DAY));
@@ -202,22 +233,29 @@ async function welcome(ctx: Ctx) {
 async function meetSet(ctx: Ctx) {
   const since = later(sinceOf(ctx.cfg.meetSet), new Date(ctx.now.getTime() - DAY));
   const ms = await prisma.meeting.findMany({ where: { status: "set", leadId: { not: null }, externalId: null, updatedAt: { gte: since }, startAt: { gt: ctx.now } }, select: meetingSelect, take: 200 });
-  const items = ms.map((m) => ({ key: `meetSet:${m.id}:${m.startAt.toISOString()}`, leadId: m.leadId!, meetingId: m.id, meetingAt: m.startAt }));
+  const items = ms.map((m) => ({ key: `meetSet:${m.id}:${m.startAt.toISOString()}`, leadId: m.leadId!, meetingId: m.id, meetingAt: m.startAt, sender: m.setBy?.name, car: m.carNumber }));
   const done = await doneKeys(items.map((i) => i.key));
   await waStep(ctx, "meetSet", items.filter((i) => !done.has(i.key)));
 }
 
 /** A reminder is not needed when the confirmation for the same time went out a short while ago. */
-async function reminders(ctx: Ctx, key: "meetDayBefore" | "meet2h") {
-  const horizon = key === "meet2h" ? 2 * HOUR : 2 * DAY;
+async function reminders(ctx: Ctx, key: "meetDayBefore" | "meetMorning" | "meet2h") {
+  const horizon = key === "meet2h" ? 2 * HOUR : 3 * DAY;
   const ms = await prisma.meeting.findMany({ where: { status: "set", leadId: { not: null }, startAt: { gt: ctx.now, lte: new Date(ctx.now.getTime() + horizon) } }, select: meetingSelect, take: 300 });
-  const due = ms.filter((m) => (key === "meet2h" ? twoHoursDue(m.startAt, ctx.now) : dayBeforeDue(m.startAt, ctx.now)));
-  const items = [];
+  const isDue = key === "meet2h" ? twoHoursDue : key === "meetMorning" ? morningDue : dayBeforeDue;
+  const due = ms.filter((m) => isDue(m.startAt, ctx.now));
+  // a reminder is not needed right after the confirmation went out
+  const freshFor = key === "meetDayBefore" ? 30 * MIN : 2 * HOUR;
+  const items: Item[] = [];
   for (const m of due) {
     const k = `${key}:${m.id}:${m.startAt.toISOString()}`;
     // runs are stamped by the database clock, so "a short while ago" is measured from the real time
-    const fresh = await runExists(`meetSet:${m.id}:${m.startAt.toISOString()}`, new Date(Date.now() - (key === "meet2h" ? 3 * HOUR : 12 * HOUR)));
-    items.push({ key: k, leadId: m.leadId!, meetingId: m.id, meetingAt: m.startAt, skip: fresh ? "אישור הפגישה נשלח לפני זמן קצר" : null });
+    const fresh = await runExists(`meetSet:${m.id}:${m.startAt.toISOString()}`, new Date(Date.now() - freshFor));
+    // the day before: the template with the car number when one is set, else the one that asks for it
+    const car = m.carNumber?.trim() || null;
+    const step = key === "meetDayBefore" && !car && ctx.cfg.meetDayBefore.steps[1] ? 1 : undefined;
+    if (key === "meetDayBefore" && car && !ctx.cfg.meetDayBefore.templateId) continue;
+    items.push({ key: k, leadId: m.leadId!, meetingId: m.id, meetingAt: m.startAt, skip: fresh ? "אישור הפגישה נשלח לפני זמן קצר" : null, sender: m.setBy?.name, car, step });
   }
   const done = await doneKeys(items.map((i) => i.key));
   await waStep(ctx, key, items.filter((i) => !done.has(i.key)));
@@ -338,6 +376,7 @@ const STEPS: Record<AutoKey, (ctx: Ctx) => Promise<void>> = {
   welcome,
   meetSet,
   meetDayBefore: (ctx) => reminders(ctx, "meetDayBefore"),
+  meetMorning: (ctx) => reminders(ctx, "meetMorning"),
   meet2h: (ctx) => reminders(ctx, "meet2h"),
   noAnswer,
   afterMeet,

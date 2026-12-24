@@ -1450,6 +1450,54 @@ d("the messages to a client who didn't answer, on a real database", () => {
     expect((await prisma.lead.findUniqueOrThrow({ where: { id: l.id } })).status).toBe("process");
   });
 
+  it("the day before a meeting: the template by the car number, and the client's answers confirm, record the car or ask for a new time", async () => {
+    const { READY } = await import("@/lib/whatsapp/ready");
+    const mk = async (k: "dayCar" | "dayNoCar") => (await prisma.waTemplate.create({ data: { name: `rem_${k}`, title: READY[k].title, category: "UTILITY", status: "APPROVED", body: READY[k].body, buttons: READY[k].buttons, examples: READY[k].examples } })).id;
+    const car = await mk("dayCar");
+    const noCar = await mk("dayNoCar");
+    await auto.setAuto("meetDayBefore", { on: true, templateId: car, steps: [car, noCar] }, plus(mon, -600));
+    const wed = new Date(2026, 11, 16, 11, 0);
+    const client = async (phone: string, carNumber: string | null) => {
+      const l = await prisma.lead.create({ data: { name: "נועה כהן", phone, source: "פייסבוק", status: "meet", ownerId: owner.id } });
+      const m = await prisma.meeting.create({ data: { leadId: l.id, startAt: wed, place: "משרד", setById: owner.id, carNumber, createdAt: mon, updatedAt: mon } });
+      return { l, m };
+    };
+    const a = await client("+972500000401", "12-345-67");
+    const b = await client("+972500000402", null);
+    // Tuesday before 16:00: nothing; from 16:00: the reminder, with the car number or asking for it
+    await auto.runAutomations(new Date(2026, 11, 15, 15, 30));
+    expect((await sentTo(a.l.id)).map((m) => m.text)).toEqual([]);
+    await auto.runAutomations(new Date(2026, 11, 15, 16, 5));
+    // once only
+    await auto.runAutomations(new Date(2026, 11, 15, 18, 0));
+    expect(await sentTo(a.l.id)).toHaveLength(1);
+    const [ra] = await sentTo(a.l.id);
+    const [rb] = await sentTo(b.l.id);
+    expect(ra.text).toContain("12-345-67");
+    expect(ra.text).toContain("אורנה, קבוצת מיתר");
+    expect(rb.text).toContain("שלחו לנו כאן את מספר הרכב");
+    // the answers come in now (the real clock): the meetings are ahead of it
+    await prisma.meeting.updateMany({ where: { id: { in: [a.m.id, b.m.id] } }, data: { startAt: new Date(Date.now() + 86_400_000) } });
+    // b types a car number, then "1"
+    await inbound.takeDelivery(delivery("972500000402", { id: "wamid.MR1", type: "text", text: { body: "1234567" } }));
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: b.m.id } })).carNumber).toBe("12-345-67");
+    expect((await sentTo(b.l.id)).at(-1)?.text).toContain("רשמנו את מספר הרכב 12-345-67");
+    await inbound.takeDelivery(delivery("972500000402", { id: "wamid.MR2", type: "text", text: { body: "1" } }));
+    expect((await prisma.meeting.findUniqueOrThrow({ where: { id: b.m.id } })).confirmed).toBe(true);
+    expect((await sentTo(b.l.id)).at(-1)?.text).toMatch(/^מעולה, ההגעה שלך אושרה/);
+    // a taps "לא צריך חנייה", then asks for another time
+    await inbound.takeDelivery(delivery("972500000401", { id: "wamid.MR3", type: "button", button: { text: "לא צריך חנייה", payload: "ACT:noparking" } }));
+    const am = await prisma.meeting.findUniqueOrThrow({ where: { id: a.m.id } });
+    expect([am.carNumber, am.note]).toEqual([null, "לא צריך חנייה"]);
+    await inbound.takeDelivery(delivery("972500000401", { id: "wamid.MR4", type: "button", button: { text: "צריך לשנות מועד", payload: "ACT:reschedule" } }));
+    const t = await prisma.task.findFirstOrThrow({ where: { leadId: a.l.id, auto: "reschedule" } });
+    expect(t.userId).toBe(owner.id);
+    // a "1" from a client with no meeting coming is just a message
+    const c = await prisma.lead.create({ data: { name: "דן", phone: "+972500000403", source: "פייסבוק", ownerId: owner.id } });
+    await inbound.takeDelivery(delivery("972500000403", { id: "wamid.MR5", type: "text", text: { body: "1" } }));
+    expect(await sentTo(c.id)).toHaveLength(0);
+  });
+
   it("an answered call stops the messages, a client reached lately doesn't start again, and an agent can stop them", async () => {
     const l = await missed("+972500000305", mon);
     await auto.runAutomations(plus(mon, 3));

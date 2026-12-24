@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { isManagement, requirePageUser } from "@/lib/session";
 import { waConfig } from "@/lib/whatsapp/config";
 import { getRules, hoursText } from "@/lib/whatsapp/rules";
-import { READY, READY_NO_ANSWER } from "@/lib/whatsapp/ready";
+import { READY, READY_FOR, READY_NO_ANSWER } from "@/lib/whatsapp/ready";
 import { AutoCard, CapiForm, FlowCard } from "./AutoTools";
 
 export const metadata = { title: "אוטומציות" };
@@ -40,6 +40,19 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
   const naSteps = cfg.noAnswer.steps.map((id) => (id ? (naTpls.find((t) => t.id === id) ?? null) : null));
   const readyTitles = READY_NO_ANSWER.map((k) => READY[k].title);
   const haveReady = await prisma.waTemplate.count({ where: { title: { in: readyTitles }, status: { notIn: ["DELETED", "PENDING_DELETION"] } } });
+  // the other automations: the templates chosen that Meta hasn't approved yet, and the ready-made ones still missing
+  const chosenIds = AUTO_KEYS.filter((k) => k !== "noAnswer").flatMap((k) => [cfg[k].templateId, ...cfg[k].steps]).filter((x): x is string => !!x);
+  const waiting = chosenIds.length ? await prisma.waTemplate.findMany({ where: { id: { in: chosenIds }, status: { not: "APPROVED" } }, select: { id: true, title: true } }) : [];
+  const allTitles = Object.values(READY).map((t) => t.title);
+  const present = new Set((await prisma.waTemplate.findMany({ where: { title: { in: allTitles }, status: { notIn: ["DELETED", "PENDING_DELETION"] } }, select: { title: true } })).map((t) => t.title));
+  const readyText = (k: (typeof AUTO_KEYS)[number]): string | null => {
+    const keys = READY_FOR[k];
+    if (!keys) return null;
+    const missing = keys.some((r) => !present.has(READY[r].title));
+    const empty = !cfg[k].templateId || (cfg[k].steps.length > 1 && !cfg[k].steps[1]);
+    if (!missing && !empty) return null;
+    return `יש ${keys.length === 1 ? "תבנית מוכנה" : `${keys.length} תבניות מוכנות`}: ${keys.map((r) => `״${READY[r].title}״`).join(" ו")}${keys.length === 1 ? ". היא תתווסף כטיוטה ותוגש" : ". הן יתווספו כטיוטות ויוגשו"} לאישור Meta.`;
+  };
   const inWeek = (d: Date | null) => !!d && d >= week;
   const flowStats = {
     sent: count("noAnswer", "SENT"),
@@ -85,7 +98,10 @@ export default async function AutomationsPage({ searchParams }: { searchParams: 
             when={AUTOS[k].when}
             hint={AUTOS[k].hint ?? null}
             wa={AUTOS[k].wa}
-            state={{ on: cfg[k].on, templateId: cfg[k].templateId }}
+            state={{ on: cfg[k].on, templateId: cfg[k].templateId, steps: cfg[k].steps }}
+            waiting={waiting}
+            second={k === "meetDayBefore" ? "תבנית כשאין מספר רכב (מבקשת אותו)" : undefined}
+            ready={readyText(k)}
             templates={templates}
             week={{ sent: count(k, "SENT"), failed: count(k, "FAILED"), skipped: count(k, "SKIPPED") }}
             />
