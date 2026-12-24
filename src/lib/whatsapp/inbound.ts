@@ -6,7 +6,7 @@ import { normalizePhone } from "@/lib/phone";
 import { sendToUser } from "@/lib/push";
 import { stopFlow } from "@/lib/flows";
 import { unknownMode } from "./unassigned";
-import { takeAct } from "./acts";
+import { meetingAct, meetingWordOf, takeAct } from "./acts";
 import { apiSendText } from "./api";
 import { waConfig } from "./config";
 import { chatFor, previewOf, waActivity } from "./chat";
@@ -224,6 +224,11 @@ async function takeMessage(m: InMessage, profileName: string | null): Promise<"d
   if (!reaction) {
     try {
       if (r.kind === "button" || r.kind === "interactive") acted = await takeAct(lead, { id: chat.id, phone }, r.payload);
+      // a typed answer about the coming meeting: "1" confirms, a car number, "לא צריך חנייה"
+      else if (r.kind === "text") {
+        const w = meetingWordOf(r.text);
+        if (w) acted = await meetingAct(lead, { id: chat.id, phone }, w.act, w.car ?? null, new Date(), true);
+      }
       if (!acted) await stopFlow(lead.id, "replied");
     } catch (e) {
       console.error("[whatsapp] could not act on a tap", e);

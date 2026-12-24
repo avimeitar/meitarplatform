@@ -7,7 +7,7 @@ import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { chatScope, leadScope } from "@/lib/crm/views";
 import { formatPhone, normalizePhone, waDigits } from "@/lib/phone";
-import { getAutoConfig, setAuto } from "@/lib/automations";
+import { getAutoConfig, isAutoKey, setAuto } from "@/lib/automations";
 import { ActionError, can, isManagement, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
 import { apiSendTemplate, apiSubscribeApp, WaApiError } from "@/lib/whatsapp/api";
 import {
@@ -31,7 +31,7 @@ import { sameHook, waConfig, waWebhookUrl } from "@/lib/whatsapp/config";
 import { waErrorInfo } from "@/lib/whatsapp/errors";
 import { fakeIncoming } from "@/lib/whatsapp/inbound";
 import { addReadyTemplates, deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
-import { READY_NO_ANSWER } from "@/lib/whatsapp/ready";
+import { READY_FOR } from "@/lib/whatsapp/ready";
 import { clearOptOut, setConsent, setOptOut } from "@/lib/whatsapp/optout";
 import { addChatAsLead, deleteUnassignedChats, removeAutoLeads, setUnknownMode } from "@/lib/whatsapp/unassigned";
 import { sendToUser } from "@/lib/push";
@@ -238,22 +238,30 @@ export async function deleteTemplateAction(templateId: string): Promise<ActionRe
   });
 }
 
-/** The three messages to a client who didn't answer, ready-made: added as drafts, and submitted to Meta when the number is connected. */
-export async function addReadyTemplatesAction(): Promise<ActionResult> {
+/**
+ * The ready-made templates of an automation (by default the three messages to a client who didn't answer): added as
+ * drafts, and submitted to Meta when the number is connected. The automation takes them where none was chosen yet.
+ */
+export async function addReadyTemplatesAction(auto: string = "noAnswer"): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("whatsapp.templates");
-    const r = await addReadyTemplates(by(u), READY_NO_ANSWER);
-    // the automation's steps take them where none was chosen yet (it stays off until someone turns it on)
+    const keys = READY_FOR[auto];
+    if (!keys || !isAutoKey(auto)) throw new ActionError("אין תבניות מוכנות לאוטומציה הזו");
+    const r = await addReadyTemplates(by(u), keys);
+    // the automation takes them where none was chosen yet (it stays off until someone turns it on)
     if (isManagement(u)) {
-      const s = (await getAutoConfig()).noAnswer;
-      const steps = READY_NO_ANSWER.map((k, i) => s.steps[i] ?? r.ids[k] ?? null);
-      if (steps.some((x, i) => x !== s.steps[i])) await setAuto("noAnswer", { on: s.on, templateId: steps[0], steps });
+      const s = (await getAutoConfig())[auto];
+      const ids = keys.map((k) => r.ids[k] ?? null);
+      const templateId = s.templateId ?? ids[0];
+      const steps = s.steps.length ? s.steps.map((x, i) => (i === 0 ? templateId : (x ?? ids[i] ?? null))) : undefined;
+      if (templateId !== s.templateId || (steps && steps.some((x, i) => x !== s.steps[i]))) await setAuto(auto, { on: s.on, templateId, steps });
     }
-    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.ready_templates", meta: { created: r.created, submitted: r.submitted }, ip: await requestIp() });
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.ready_templates", meta: { auto, created: r.created, submitted: r.submitted }, ip: await requestIp() });
     refresh();
     const made = r.created ? (r.created === 1 ? "נוספה תבנית אחת" : `נוספו ${r.created} תבניות`) : "התבניות כבר קיימות";
     if (r.problems.length) return { message: `${made}. ${r.problems[0]}` };
-    return { message: r.submitted ? `${made} והוגשו לאישור Meta` : waConfig() ? made : `${made} כטיוטות. הן יוגשו לאישור Meta כשהמספר העסקי יחובר` };
+    const one = r.created === 1;
+    return { message: r.submitted ? `${made} ${r.submitted === 1 ? "והוגשה" : "והוגשו"} לאישור Meta` : waConfig() ? made : `${made} ${one ? "כטיוטה. היא תוגש" : "כטיוטות. הן יוגשו"} לאישור Meta כשהמספר העסקי יחובר` };
   });
 }
 

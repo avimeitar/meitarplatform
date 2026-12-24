@@ -144,5 +144,96 @@ export async function takeAct(lead: Lead, chat: Chat, payload: string | null | u
     await sendText(chat, "תודה! אם משהו ישתנה, אנחנו כאן.");
     return "taken";
   }
+  if (act === "confirm" || act === "reschedule" || act === "noparking") return meetingAct(lead, chat, act, null, now);
   return null;
+}
+
+// ---------------------------------------------------------------- answers about the coming meeting
+
+/** The client's next meeting that is still set: from two hours ago, up to two weeks ahead. */
+async function nextMeeting(leadId: string, now: Date) {
+  return prisma.meeting.findFirst({
+    where: { leadId, status: "set", startAt: { gte: new Date(now.getTime() - 2 * HOUR), lte: addDays(now, 14) } },
+    orderBy: { startAt: "asc" },
+    select: { id: true, startAt: true, carNumber: true, note: true, setById: true, hostId: true },
+  });
+}
+
+const meetWords = (d: Date, now: Date) => `${dayLabel(d, now)} ב-${fT(d)}`;
+
+/** A car number as people type it: 7 or 8 digits, with dashes or spaces between them, maybe "מספר רכב" before. */
+export function plateOf(text: string): string | null {
+  const t = text.trim();
+  if (t.length > 40) return null;
+  const rest = t.replace(/מס(?:פר|')?\s*(?:ה)?רכב|רכב|מספר|מס'|[:.\-\s]/g, "");
+  if (!/^\d{7,8}$/.test(rest)) return null;
+  return rest.length === 7 ? `${rest.slice(0, 2)}-${rest.slice(2, 5)}-${rest.slice(5)}` : `${rest.slice(0, 3)}-${rest.slice(3, 5)}-${rest.slice(5)}`;
+}
+
+/** What a typed answer means, when it is about the meeting: "1" confirms, a car number, or no need to park. */
+export function meetingWordOf(text: string): { act: "confirm" | "noparking" | "car"; car?: string } | null {
+  const t = text.trim().replace(/[.!\s]+$/u, "");
+  if (/^1$|^1\s*[-–]?\s*מאשר/u.test(t) || /^(?:מאשר|מאשרת|מאשרים|מגיע|מגיעה|מגיעים)(?:\s+(?:הגעה|את ההגעה))?$/u.test(t)) return { act: "confirm" };
+  if (/^(?:לא\s*צריך|לא\s*צריכה|לא\s*צריכים|אין\s*צורך\s*ב?|בלי|אין\s*לי|ללא)\s*(?:חנייה|חניה|רכב)(?:\s|$)/u.test(t)) return { act: "noparking" };
+  const car = plateOf(t);
+  if (car) return { act: "car", car };
+  return null;
+}
+
+async function alertHost(leadName: string, leadId: string, m: { setById: string | null; hostId: string | null }, ownerId: string | null, title: string, body: string) {
+  const to = [...new Set([m.setById, m.hostId, ownerId].filter((x): x is string => !!x))];
+  for (const id of to) await sendToUser(id, { title, body: `${leadName}: ${body}`, url: `/leads/${leadId}`, tag: `meet-${leadId}` }).catch(() => {});
+}
+
+/**
+ * An answer about the client's coming meeting, tapped or typed: the arrival confirmed (the meeting reads "מאושר
+ * למחר" / "מאושר להיום"), a new time asked for, the car number for the parking, or no need to park.
+ */
+export async function meetingAct(lead: Lead, chat: Chat, act: "confirm" | "reschedule" | "noparking" | "car", car: string | null, now = new Date(), typed = false): Promise<"alerted" | "taken" | null> {
+  const m = await nextMeeting(lead.id, now);
+  // typed words with no meeting coming are just a message
+  if (!m) {
+    if (typed) return null;
+    await sendText(chat, "תודה! לא מצאנו פגישה קרובה שלך. מישהו מהצוות יחזור אליך.");
+    return null;
+  }
+  if (typed) await stopFlow(lead.id, "replied");
+  const words = meetWords(m.startAt, now);
+  if (act === "confirm") {
+    if (!(await prisma.meeting.findUnique({ where: { id: m.id }, select: { confirmed: true } }))?.confirmed) {
+      await prisma.meeting.update({ where: { id: m.id }, data: { confirmed: true } });
+      await prisma.activity.create({ data: { leadId: lead.id, kind: "meeting", text: `הלקוח אישר בוואטסאפ את ההגעה לפגישה של ${words}` } });
+    }
+    await alertHost(lead.name, lead.id, m, lead.ownerId, "הגעה לפגישה אושרה", `אישרו בוואטסאפ את הפגישה של ${words}`);
+    await sendText(chat, `מעולה, ההגעה שלך אושרה ✅ נתראה ${words}.`);
+    return "alerted";
+  }
+  if (act === "reschedule") {
+    const owner = (await taskOwner(lead)) ?? m.setById;
+    if (owner) {
+      const open = await prisma.task.findFirst({ where: { leadId: lead.id, auto: "reschedule", done: false }, select: { id: true } });
+      if (!open) await prisma.task.create({ data: { leadId: lead.id, userId: owner, title: `${lead.name}: ביקשו בוואטסאפ לשנות את מועד הפגישה של ${words}`, dueAt: now, auto: "reschedule", remindedAt: now } });
+    }
+    await prisma.activity.create({ data: { leadId: lead.id, kind: "meeting", text: `הלקוח ביקש בוואטסאפ לשנות את מועד הפגישה של ${words}` } });
+    await alertHost(lead.name, lead.id, m, lead.ownerId, "בקשה לשנות מועד פגישה", `ביקשו לשנות את הפגישה של ${words}`);
+    await sendText(chat, "קיבלנו, נחזור אליך בהקדם לתאם מועד חדש. תודה!");
+    return "alerted";
+  }
+  if (act === "noparking") {
+    const note = "לא צריך חנייה";
+    if (!(m.note ?? "").includes(note)) await prisma.meeting.update({ where: { id: m.id }, data: { note: m.note ? `${m.note}\n${note}` : note, carNumber: null } });
+    await prisma.activity.create({ data: { leadId: lead.id, kind: "meeting", text: `הלקוח כתב בוואטסאפ שלא צריך חנייה לפגישה של ${words}` } });
+    await sendText(chat, `רשמנו שלא צריך חנייה. נתראה ${words}!`);
+    return "taken";
+  }
+  // a car number
+  if (!car) return null;
+  const was = m.carNumber;
+  if (was !== car) {
+    await prisma.meeting.update({ where: { id: m.id }, data: { carNumber: car } });
+    await prisma.activity.create({ data: { leadId: lead.id, kind: "meeting", text: was ? `מספר הרכב לפגישה עודכן בוואטסאפ מ-${was} ל-${car}` : `מספר הרכב לפגישה נרשם בוואטסאפ: ${car}` } });
+  }
+  await alertHost(lead.name, lead.id, m, lead.ownerId, "מספר רכב לחניון", `${car}, לפגישה של ${words}`);
+  await sendText(chat, `תודה! רשמנו את מספר הרכב ${car}. בהגעה לחניון המחסום ייפתח אוטומטית.`);
+  return "alerted";
 }

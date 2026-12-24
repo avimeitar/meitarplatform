@@ -14,21 +14,53 @@ export function AutoCard(p: {
   when: string;
   hint: string | null;
   wa: boolean;
-  state: { on: boolean; templateId: string | null };
+  state: { on: boolean; templateId: string | null; steps?: (string | null)[] };
   templates: Tpl[];
   week: { sent: number; failed: number; skipped: number };
+  /** the chosen templates Meta hasn't approved yet, so the choice can be shown */
+  waiting?: { id: string; title: string }[];
+  /** a second template: the day-before reminder for a meeting with no car number */
+  second?: string;
+  /** ready-made templates can be added (some are missing, or a choice is empty) */
+  ready?: string | null;
 }) {
   const runner = useRunner();
   const [tpl, setTpl] = useState(p.state.templateId ?? "");
+  const [tpl2, setTpl2] = useState(p.state.steps?.[1] ?? "");
   const [busy, setBusy] = useState(false);
   const chosen = p.templates.find((t) => t.id === tpl);
-  const missingTpl = p.wa && !!p.state.templateId && !p.templates.some((t) => t.id === p.state.templateId);
+  const chosen2 = p.templates.find((t) => t.id === tpl2);
+  const waitingOf = (id: string) => (id && !p.templates.some((t) => t.id === id) ? (p.waiting?.find((w) => w.id === id) ?? null) : null);
+  const missingTpl = p.wa && !!p.state.templateId && !p.templates.some((t) => t.id === p.state.templateId) && !waitingOf(p.state.templateId);
 
-  async function save(on: boolean, templateId = tpl) {
+  async function save(on: boolean, templateId = tpl, second = tpl2) {
     setBusy(true);
-    await runner(saveAutomationAction({ key: p.k, on, templateId: templateId || null }));
+    await runner(saveAutomationAction({ key: p.k, on, templateId: templateId || null, ...(p.second ? { steps: [templateId || null, second || null] } : {}) }));
     setBusy(false);
   }
+  async function addReady() {
+    setBusy(true);
+    await runner(addReadyTemplatesAction(p.k));
+    setBusy(false);
+  }
+  const pick = (value: string, set: (v: string) => void, onPick: (v: string) => void) => (
+    <select
+      value={value}
+      disabled={busy}
+      onChange={(e) => {
+        set(e.target.value);
+        onPick(e.target.value);
+      }}
+    >
+      <option value="">בחירת תבנית מאושרת…</option>
+      {waitingOf(value) && <option value={value}>{waitingOf(value)!.title} (ממתינה לאישור Meta)</option>}
+      {p.templates.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.title} ({t.category === "MARKETING" ? "שיווק" : "שירות"})
+        </option>
+      ))}
+    </select>
+  );
 
   return (
     <div className={"auto-card" + (p.state.on ? " on" : "")}>
@@ -44,26 +76,30 @@ export function AutoCard(p: {
       </div>
       {p.wa && (
         <label className="fld">
-          <span>תבנית</span>
-          <select
-            value={tpl}
-            disabled={busy}
-            onChange={(e) => {
-              setTpl(e.target.value);
-              if (p.state.on && e.target.value) save(true, e.target.value);
-            }}
-          >
-            <option value="">בחירת תבנית מאושרת…</option>
-            {p.templates.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} ({t.category === "MARKETING" ? "שיווק" : "שירות"})
-              </option>
-            ))}
-          </select>
+          <span>{p.second ? "תבנית כשיש מספר רכב" : "תבנית"}</span>
+          {pick(tpl, setTpl, (v) => p.state.on && v && save(true, v))}
+          {waitingOf(tpl) && <small className="auto-bad">״{waitingOf(tpl)!.title}״ עוד לא אושרה ב-Meta. עד שתאושר, ההודעה לא יוצאת.</small>}
           {missingTpl && <small className="auto-bad">התבנית שנבחרה כבר לא מאושרת. צריך לבחור אחרת.</small>}
-          {chosen ? <small className="auto-body">{chosen.body}</small> : p.hint ? <small>{p.hint}</small> : null}
-          {!p.templates.length && <small>אין עדיין תבניות מאושרות. יוצרים אותן במסך התבניות בוואטסאפ.</small>}
+          {chosen ? <small className="auto-body">{chosen.body}</small> : p.hint && !p.second ? <small>{p.hint}</small> : null}
+          {!p.templates.length && !p.ready && !waitingOf(tpl) && <small>אין עדיין תבניות מאושרות. יוצרים אותן במסך התבניות בוואטסאפ.</small>}
         </label>
+      )}
+      {p.wa && p.second && (
+        <label className="fld">
+          <span>{p.second}</span>
+          {pick(tpl2, setTpl2, (v) => save(p.state.on, tpl, v))}
+          {waitingOf(tpl2) && <small className="auto-bad">״{waitingOf(tpl2)!.title}״ עוד לא אושרה ב-Meta. עד שתאושר, ההודעה לא יוצאת.</small>}
+          {chosen2 && <small className="auto-body">{chosen2.body}</small>}
+        </label>
+      )}
+      {p.wa && p.second && p.hint && <small className="muted">{p.hint}</small>}
+      {p.wa && p.ready && (
+        <div className="row-end">
+          <span className="muted">{p.ready}</span>
+          <button type="button" className="btn" disabled={busy} onClick={addReady}>
+            {busy ? "מוסיפים…" : "הוספת התבנית המוכנה"}
+          </button>
+        </div>
       )}
       {!p.wa && p.hint && <small className="muted">{p.hint}</small>}
       <div className="auto-week muted">

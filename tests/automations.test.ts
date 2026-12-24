@@ -1,17 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { cleanAutoConfig, dailyDue, dayBeforeDue, twoHoursDue } from "@/lib/automations";
+import { cleanAutoConfig, dailyDue, dayBeforeDue, morningDue, twoHoursDue } from "@/lib/automations";
+import { meetingWordOf } from "@/lib/whatsapp/acts";
 import { eventJson, hashPhone } from "@/lib/capi";
 import { isMonth, monthRange, per, shiftMonth, totals } from "@/lib/crm/campaigns";
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m); // December 2026, Israel time (TZ=Asia/Jerusalem)
 
 describe("when automations are due", () => {
-  it("the day-before reminder goes on the day before only", () => {
-    const meet = at(15, 10);
-    expect(dayBeforeDue(meet, at(14, 9))).toBe(true);
+  it("the day-before reminder goes on the day before from 16:00, and a Sunday meeting on Friday from 12:00", () => {
+    const meet = at(15, 10); // Tuesday
+    expect(dayBeforeDue(meet, at(14, 15, 59))).toBe(false);
+    expect(dayBeforeDue(meet, at(14, 16))).toBe(true);
     expect(dayBeforeDue(meet, at(14, 23, 59))).toBe(true);
     expect(dayBeforeDue(meet, at(13, 18))).toBe(false);
     expect(dayBeforeDue(meet, at(15, 8))).toBe(false);
+    const sunday = at(13, 11); // 13.12.2026
+    expect(dayBeforeDue(sunday, at(12, 16))).toBe(false); // not on Saturday
+    expect(dayBeforeDue(sunday, at(11, 11, 59))).toBe(false);
+    expect(dayBeforeDue(sunday, at(11, 12))).toBe(true);
+  });
+  it("the morning reminder goes on the meeting day from 9:00, while the meeting is ahead", () => {
+    const meet = at(15, 14);
+    expect(morningDue(meet, at(15, 8, 59))).toBe(false);
+    expect(morningDue(meet, at(15, 9))).toBe(true);
+    expect(morningDue(meet, at(14, 9))).toBe(false);
+    expect(morningDue(meet, at(15, 14, 1))).toBe(false);
+  });
+  it("a client's answer about the meeting: 1, a car number, no parking", () => {
+    expect(meetingWordOf("1")).toEqual({ act: "confirm" });
+    expect(meetingWordOf(" 1 ")).toEqual({ act: "confirm" });
+    expect(meetingWordOf("מאשר")).toEqual({ act: "confirm" });
+    expect(meetingWordOf("לא צריך חנייה")).toEqual({ act: "noparking" });
+    expect(meetingWordOf("אין צורך בחניה")).toEqual({ act: "noparking" });
+    expect(meetingWordOf("12-345-67")).toEqual({ act: "car", car: "12-345-67" });
+    expect(meetingWordOf("מספר רכב 1234567")).toEqual({ act: "car", car: "12-345-67" });
+    expect(meetingWordOf("123 45 678")).toEqual({ act: "car", car: "123-45-678" });
+    expect(meetingWordOf("11")).toBeNull();
+    expect(meetingWordOf("050-1234567")).toBeNull(); // a phone number: 10 digits
+    expect(meetingWordOf("אני מגיע עם 2 חברים")).toBeNull();
   });
   it("the two-hour reminder covers the two hours before, and not a meeting that passed", () => {
     const meet = at(15, 12);
