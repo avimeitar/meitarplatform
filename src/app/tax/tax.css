@@ -122,3 +122,10 @@
 .tx-other > summary{cursor:pointer;padding:12px 14px;border:1px dashed var(--tx-line);border-radius:12px;color:var(--tx-muted,#9aa)}
 .tx-other[open] > summary{margin-bottom:16px}
 .tx-ok{color:#9BE7C4;background:#173328;border:1px solid #2A5A43;border-radius:10px;padding:8px 12px;margin:0 0 10px}
+.tx-hist{margin-bottom:16px}
+.tx-kpis-sm{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-bottom:12px}
+.tx-kpis-sm .tx-kpi b{font-size:var(--fs-4)}
+.tx-table tr.on td{background:rgba(212,175,95,.08)}
+.tx-cbar{position:relative;min-width:150px}
+.tx-cbar i{position:absolute;inset-block:7px;inset-inline-start:6px;max-width:calc(100% - 12px);border-radius:4px;background:linear-gradient(90deg,rgba(212,175,95,.35),rgba(212,175,95,.12))}
+.tx-cbar span{position:relative;font-family:var(--num);padding-inline-start:6px}

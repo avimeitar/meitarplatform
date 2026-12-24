@@ -3,7 +3,7 @@
 // the real estate side ever sees them.
 import crypto from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
-import { monthOf, monthRange } from "./crm/campaigns";
+import { monthOf, monthRange, shiftMonth } from "./crm/campaigns";
 import { prisma } from "./db";
 import { cleanPayload, mapLeadFields, normKey, type Body } from "./intake";
 import { openToken, sealToken } from "./meta";
@@ -212,4 +212,36 @@ export async function taxReport(month = monthOf(new Date()), now = new Date()): 
 export async function setTaxCost(campaign: string, month: string, amount: number | null) {
   if (amount == null) await prisma.taxCost.deleteMany({ where: { campaign, month } });
   else await prisma.taxCost.upsert({ where: { campaign_month: { campaign, month } }, update: { amount, source: "manual" }, create: { campaign, month, amount } });
+}
+
+// ---------------------------------------------------------------- since the start, month by month
+
+export type TaxMonth = { month: string; leads: number; cost: number | null; cpl: number | null; refunded: number; fees: number };
+
+/** Every month from the first lead or cost to this one (newest first), and the sums since the start. */
+export async function taxHistory(now = new Date()): Promise<{ months: TaxMonth[]; total: TaxMonth & { since: string | null } }> {
+  const [leads, costs] = await Promise.all([
+    prisma.taxLead.findMany({ select: { createdAt: true, status: true, fee: true } }),
+    prisma.taxCost.groupBy({ by: ["month"], _sum: { amount: true } }),
+  ]);
+  const map = new Map<string, TaxMonth>();
+  const at = (m: string) => map.get(m) ?? map.set(m, { month: m, leads: 0, cost: null, cpl: null, refunded: 0, fees: 0 }).get(m)!;
+  for (const l of leads) {
+    const x = at(monthOf(l.createdAt));
+    x.leads++;
+    if (l.status === "refunded") {
+      x.refunded++;
+      x.fees += l.fee ?? 0;
+    }
+  }
+  for (const c of costs) if (c._sum.amount) at(c.month).cost = c._sum.amount;
+  const thisMonth = monthOf(now);
+  const first = [...map.keys()].filter((m) => m <= thisMonth).sort()[0] ?? null;
+  const months: TaxMonth[] = [];
+  if (first) for (let m = thisMonth; m >= first; m = shiftMonth(m, -1)) months.push(at(m));
+  for (const x of months) x.cpl = x.cost && x.leads ? Math.round(x.cost / x.leads) : null;
+  const sum = (k: "leads" | "refunded" | "fees") => months.reduce((n, x) => n + x[k], 0);
+  const cost = months.some((x) => x.cost != null) ? months.reduce((n, x) => n + (x.cost ?? 0), 0) : null;
+  const n = sum("leads");
+  return { months, total: { month: "", since: first, leads: n, cost, cpl: cost && n ? Math.round(cost / n) : null, refunded: sum("refunded"), fees: sum("fees") } };
 }
