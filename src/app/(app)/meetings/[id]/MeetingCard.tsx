@@ -1,5 +1,6 @@
 "use client";
 
+import { MAX_CARS, splitCars } from "@/lib/crm/cars";
 import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -141,8 +142,8 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
               </dd>
               <dt>איפה</dt>
               <dd>{m.place === OFFICE.place || !m.place ? OFFICE.address : m.place}</dd>
-              <dt>מספר רכב</dt>
-              <dd>{m.canEdit ? <CarNumber id={m.id} value={m.carNumber} /> : (m.carNumber ?? <span className="muted">לא נרשם</span>)}</dd>
+              <dt>{splitCars(m.carNumber).length > 1 ? "מספרי רכב" : "מספר רכב"}</dt>
+              <dd>{m.canEdit ? <CarNumbers id={m.id} value={m.carNumber} /> : (m.carNumber ?? <span className="muted">לא נרשם</span>)}</dd>
               <dt>פרויקט</dt>
               <dd>
                 {m.canEdit ? (
@@ -299,36 +300,68 @@ function Description({ id, note, canEdit }: { id: string; note: string; canEdit:
   );
 }
 
-/** The client's car number, for the parking: saved when leaving the field or on Enter. */
-function CarNumber({ id, value }: { id: string; value: string | null }) {
+/** The client's cars, for the parking: one or more. Each is saved when leaving its field or on Enter. */
+function CarNumbers({ id, value }: { id: string; value: string | null }) {
   const runner = useRunner();
-  const [v, setV] = useState(value ?? "");
+  const saved = splitCars(value);
+  const [cars, setCars] = useState<string[]>(saved.length ? saved : [""]);
   const [busy, setBusy] = useState(false);
-  const save = async () => {
-    if (busy || v.trim() === (value ?? "")) return;
+  const save = async (next: string[]) => {
+    const keep = next.map((c) => c.trim()).filter(Boolean);
+    if (busy || keep.join(", ") === saved.join(", ")) return;
     setBusy(true);
-    const r = await runner(updateMeetingAction(id, { carNumber: v }));
-    if (!r.ok) setV(value ?? "");
+    const r = await runner(updateMeetingAction(id, { cars: keep }));
+    if (!r.ok) setCars(saved.length ? saved : [""]);
     setBusy(false);
   };
+  const set = (i: number, v: string) => setCars((c) => c.map((x, j) => (j === i ? v : x)));
   return (
-    <input
-      className="mc-car"
-      aria-label="מספר רכב"
-      dir="ltr"
-      inputMode="numeric"
-      maxLength={20}
-      placeholder="למשל 12-345-67"
-      value={v}
-      disabled={busy}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={save}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          (e.target as HTMLInputElement).blur();
-        }
-      }}
-    />
+    <div className="mc-cars">
+      {cars.map((car, i) => (
+        <div className="mc-car-row" key={i}>
+          <input
+            className="mc-car"
+            aria-label={cars.length > 1 ? `מספר רכב ${i + 1}` : "מספר רכב"}
+            dir="ltr"
+            inputMode="numeric"
+            maxLength={20}
+            placeholder="למשל 12-345-67"
+            value={car}
+            disabled={busy}
+            autoFocus={i > 0 && i === cars.length - 1 && !car}
+            onChange={(e) => set(i, e.target.value)}
+            onBlur={() => save(cars)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+          />
+          {(cars.length > 1 || car) && (
+            <button
+              type="button"
+              className="ib"
+              aria-label={`הסרת ${car || "הרכב"}`}
+              title="הסרה"
+              disabled={busy}
+              onClick={() => {
+                const next = cars.filter((_, j) => j !== i);
+                setCars(next.length ? next : [""]);
+                save(next);
+              }}
+            >
+              <Icon name="x" />
+            </button>
+          )}
+        </div>
+      ))}
+      {cars.length < MAX_CARS && cars[cars.length - 1].trim() !== "" && (
+        <button type="button" className="btn sm ghost" disabled={busy} onClick={() => setCars((c) => [...c, ""])}>
+          <Icon name="plus" />
+          רכב נוסף
+        </button>
+      )}
+    </div>
   );
 }

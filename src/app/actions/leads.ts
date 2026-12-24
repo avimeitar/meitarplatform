@@ -1,5 +1,6 @@
 "use server";
 
+import { joinCars, MAX_CARS, splitCars } from "@/lib/crm/cars";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { run, type ActionResult } from "@/lib/action";
@@ -211,6 +212,8 @@ const meetingEdit = z.object({
   projectId: z.string().nullable().optional(),
   hostId: z.string().nullable().optional(),
   carNumber: z.string().max(20, "מספר רכב ארוך מדי").optional(),
+  /** all the client's cars for this meeting; replaces carNumber */
+  cars: z.array(z.string().max(20, "מספר רכב ארוך מדי")).max(MAX_CARS, `אפשר עד ${MAX_CARS} רכבים בפגישה`).optional(),
 });
 
 /** The meeting card's own details: its description, project, and who meets the client (the client moves to them). */
@@ -220,10 +223,14 @@ export async function updateMeetingAction(meetingId: string, input: z.input<type
     const m = await meetingFor(u, meetingId);
     const d = meetingEdit.parse(input);
     const data: { note?: string | null; projectId?: string | null; hostId?: string; carNumber?: string | null } = {};
-    if (d.carNumber !== undefined) {
-      const car = d.carNumber.replace(/\s+/g, " ").trim();
-      if (car && !/^[0-9A-Za-z\u0590-\u05FF -]{2,20}$/.test(car)) throw new ActionError("מספר רכב: ספרות, אותיות ומקפים בלבד", "carNumber");
-      if ((car || null) !== (m.carNumber ?? null)) data.carNumber = car || null;
+    if (d.cars !== undefined || d.carNumber !== undefined) {
+      let car: string | null;
+      try {
+        car = joinCars(d.cars ?? [d.carNumber ?? ""]);
+      } catch (e) {
+        throw new ActionError(e instanceof Error ? e.message : "מספר רכב לא תקין", "carNumber");
+      }
+      if (car !== (m.carNumber ?? null)) data.carNumber = car;
     }
     if (d.note !== undefined && d.note.trim() !== (m.note ?? "")) data.note = d.note.trim() || null;
     if (d.projectId !== undefined && (d.projectId || null) !== m.projectId) {
@@ -243,7 +250,7 @@ export async function updateMeetingAction(meetingId: string, input: z.input<type
       if (data.hostId && m.leadId) await crm.assignLead(tx, rec, m.leadId, data.hostId, by(u));
     });
     refresh();
-    return { message: data.hostId ? (m.leadId ? "נשמר. הפגישה והלקוח עברו למי שנבחר" : "נשמר. הפגישה עברה למי שנבחר") : data.carNumber !== undefined ? (data.carNumber ? "מספר הרכב נשמר" : "מספר הרכב נמחק") : "הפרטים נשמרו", undoId };
+    return { message: data.hostId ? (m.leadId ? "נשמר. הפגישה והלקוח עברו למי שנבחר" : "נשמר. הפגישה עברה למי שנבחר") : data.carNumber !== undefined ? (data.carNumber ? (splitCars(data.carNumber).length > 1 ? "מספרי הרכב נשמרו" : "מספר הרכב נשמר") : "מספר הרכב נמחק") : "הפרטים נשמרו", undoId };
   });
 }
 
