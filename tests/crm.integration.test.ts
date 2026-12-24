@@ -1248,6 +1248,9 @@ d("tax refunds: costs from the ad account on Facebook", () => {
       POST(new Request("http://x/api/tax/costs", { method: "POST", headers: { "content-type": "application/json", ...(k ? { authorization: `Bearer ${k}` } : {}) }, body: JSON.stringify(body) }));
     expect((await send({ months: ["2027-01"], costs: [] }, null)).status).toBe(401);
     expect((await send({ months: ["2027-01"], costs: [] }, key + "x")).status).toBe(401);
+    expect(await (await send({ months: ["2027-01"], costs: [] }, key + "x")).json()).toMatchObject({ error: expect.stringMatching(/starts with tx_/) });
+    // the whole intake address pasted as the key works too
+    expect((await send({ months: ["2027-01"], costs: [] }, `https://crm.example/api/tax/leads?key=${key}`)).status).toBe(200);
     expect((await send({ months: ["bad"], costs: [] })).status).toBe(400);
     expect((await send({ months: ["2027-01"], costs: [{ campaign: "x", month: "2027-02", amount: 1 }] })).status).toBe(400);
     await tax.setTaxCost("ידני ינואר", "2027-01", 70);

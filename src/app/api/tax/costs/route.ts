@@ -10,6 +10,13 @@ import { apiKeyFromRequest } from "@/lib/intake";
 import { taxKeyMatches } from "@/lib/tax";
 import { takeMetaCosts } from "@/lib/taxMeta";
 
+/** The key as pasted: alone, or the whole intake address with ?key=tx_... in it. */
+function keyOf(v: string | null): string | null {
+  if (!v) return null;
+  const m = /[?&]key=([^&\s]+)/.exec(v);
+  return (m ? decodeURIComponent(m[1]) : v).trim() || null;
+}
+
 const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 const month = z.string().refine(isMonth, "month is YYYY-MM");
@@ -22,7 +29,10 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   if (!hasDatabase()) return reply(503, { ok: false, error: "not ready" });
-  if (!(await taxKeyMatches(apiKeyFromRequest(req.headers, new URL(req.url))))) return reply(401, { ok: false, error: "wrong or missing key" });
+  const given = keyOf(apiKeyFromRequest(req.headers, new URL(req.url)));
+  if (!(await taxKeyMatches(given)))
+    // which of the two: nothing came, or something that isn't the key (its shape only, never the value)
+    return reply(401, { ok: false, error: given ? `wrong key (${given.length} characters, ${given.startsWith("tx_") ? "starts with tx_" : "does not start with tx_"})` : "no key came" });
   let body: unknown;
   try {
     body = await req.json();
