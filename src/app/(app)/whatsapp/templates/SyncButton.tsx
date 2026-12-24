@@ -26,8 +26,8 @@ export function SyncButton() {
   );
 }
 
-/** The ready-made messages to a client who didn't answer: added as drafts, and submitted to Meta when the number is connected. */
-export function ReadyButton() {
+/** The ready-made templates of all the automations: added as drafts, and submitted to Meta when the number is connected. */
+export function ReadyButton({ missing }: { missing: number }) {
   const runner = useRunner();
   const [busy, setBusy] = useState(false);
   return (
@@ -35,15 +35,15 @@ export function ReadyButton() {
       type="button"
       className="btn"
       disabled={busy}
-      title="שלוש הודעות לקוח שלא ענה, עם כפתורים שפועלים"
+      title="ההודעות האוטומטיות: ליד חדש, אישור פגישה, תזכורות, ולקוח שלא ענה"
       onClick={async () => {
         setBusy(true);
-        await runner(addReadyTemplatesAction());
+        await runner(addReadyTemplatesAction("all"));
         setBusy(false);
       }}
     >
       <Icon name="plus" />
-      {busy ? "מוסיפים…" : "תבניות מוכנות"}
+      {busy ? "מוסיפים…" : `תבניות מוכנות (${missing})`}
     </button>
   );
 }
