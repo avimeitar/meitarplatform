@@ -54,6 +54,9 @@ export function ConnectScreen({ url, admins, me, meta, sheets }: { url: string |
         <div>
           <SheetsCard sheets={sheets} />
 
+          {/* the older ways: a script inside the sheet, or Make. Folded away: the link above needs none of them */}
+          <details className="tx-other">
+            <summary>דרכים אחרות (לא צריך אותן אם חיברתם גיליון בקישור למעלה)</summary>
           <div className="tx-card">
             <h2>כתובת קליטה (לסקריפט בגיליון פרטי, או ל-Make)</h2>
             {link ? (
@@ -142,6 +145,7 @@ export function ConnectScreen({ url, admins, me, meta, sheets }: { url: string |
             </ol>
             <p className="tx-muted">אותו אדם שנכנס שוב (אותו טלפון) לא נפתח פעמיים: נרשם אצלו שנכנס שוב.</p>
           </div>
+          </details>
         </div>
 
         <div>
