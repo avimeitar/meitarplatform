@@ -91,7 +91,7 @@ export function SheetsCard({ sheets }: { sheets: SheetCardItem[] }) {
             </label>
           </div>
           <p className="tx-muted" style={{ marginTop: 8 }}>
-            הגיליון צריך להיות משותף כך: בגוגל, שיתוף ← כל מי שיש לו את הקישור ← צופה. בחיבור עצמו נכנסים כל הלידים שכבר בגיליון, ומי שכבר נמצא כאן לא נכנס פעמיים.
+            בגיליון עצמו לא משנים כלום: המערכת רק קוראת ממנו, ולא כותבת בו ולא מוחקת. בחיבור נכנסים כל הלידים שכבר בגיליון, ומי שכבר נמצא כאן לא נכנס פעמיים. (רק אם תופיע הודעה שאין גישה: בגוגל, שיתוף ← כל מי שיש לו את הקישור ← צופה.)
           </p>
           <div className="tx-row" style={{ marginTop: 8 }}>
             <button type="submit" className="tx-btn em" disabled={!!busy || !url.trim()}>
