@@ -4,6 +4,7 @@
 // in AutomationRun under a key, so it happens once, also when two servers run side by side.
 import { prisma } from "@/lib/db";
 import { DAY, HOUR, iso, MIN, wall } from "@/lib/crm/dates";
+import { finishNoAnswer, NA_STALE_MS, NA_STEPS, nextDue, NO_ANSWER, startNoAnswerRuns, stopFlow, stopReason } from "@/lib/flows";
 import { waDigits } from "@/lib/phone";
 import { rolePermissions } from "@/lib/permissions";
 import { sendToUser } from "@/lib/push";
@@ -24,7 +25,12 @@ export const AUTOS: Record<AutoKey, { title: string; when: string; wa: boolean; 
   meetSet: { title: "אישור פגישה", when: "כשנקבעת פגישה או כשהמועד שלה משתנה", wa: true, hint: "צריכה לכלול את {יום} ואת {שעה}" },
   meetDayBefore: { title: "תזכורת יום לפני הפגישה", when: "ביום שלפני הפגישה, בשעות השליחה", wa: true, hint: "צריכה לכלול את {יום} ואת {שעה}" },
   meet2h: { title: "תזכורת שעתיים לפני הפגישה", when: "שעתיים לפני מועד הפגישה", wa: true, hint: "צריכה לכלול את {שעה}" },
-  noAnswer: { title: "״ניסינו להשיג אותך״", when: "אחרי 3 שיחות בלי מענה", wa: true },
+  noAnswer: {
+    title: "פנייה ללקוח שלא ענה",
+    when: "כמה דקות אחרי שיחה שלא נענתה: עד 3 הודעות, ביום העבודה הבא ושלושה ימים אחריו, בשעות השליחה",
+    wa: true,
+    hint: "ההודעות נעצרות כשיש מענה בטלפון, כשהלקוח עונה או לוחץ על כפתור, כשנקבעת פגישה או כשהסטטוס משתנה",
+  },
   afterMeet: { title: "תודה אחרי פגישה", when: "כשמסמנים שהפגישה התקיימה, בשעות השליחה", wa: true },
   slowLead: { title: "התראה על ליד שלא טופל", when: "ליד חדש שאף אחד לא נגע בו 15 דקות, בשעות העבודה", wa: false, hint: "התראה לטלפון של מנהל הלקוח ושל מנהלי המערכת" },
   daily: { title: "סיכום יומי למנהלים", when: "כל יום בשעה 19:00 (חוץ משבת)", wa: false, hint: "התראה לטלפון של מנהלי המערכת: לידים, שיחות, פגישות ועסקאות של היום" },
@@ -33,7 +39,8 @@ export const AUTOS: Record<AutoKey, { title: string; when: string; wa: boolean; 
 /** The messages that are about a meeting go out at any hour; the others only in the sending hours of the WhatsApp rules. */
 const ANY_HOUR: AutoKey[] = ["meetSet", "meet2h"];
 
-export type AutoState = { on: boolean; templateId: string | null; since: string | null };
+/** steps: the template of each message in a run of several (the messages to a client who didn't answer); templateId is the first. */
+export type AutoState = { on: boolean; templateId: string | null; since: string | null; steps: (string | null)[] };
 export type AutoConfig = Record<AutoKey, AutoState>;
 export const AUTO_KEY = "automations";
 
@@ -42,7 +49,10 @@ export function cleanAutoConfig(raw: unknown): AutoConfig {
   const out = {} as AutoConfig;
   for (const k of AUTO_KEYS) {
     const v = r[k] ?? {};
-    out[k] = { on: v.on === true, templateId: typeof v.templateId === "string" && v.templateId ? v.templateId : null, since: typeof v.since === "string" ? v.since : null };
+    const id = (x: unknown) => (typeof x === "string" && x ? x : null);
+    const templateId = id(v.templateId);
+    const steps = k === NO_ANSWER ? Array.from({ length: NA_STEPS }, (_, i) => (i === 0 ? templateId : id(Array.isArray(v.steps) ? v.steps[i] : null))) : [];
+    out[k] = { on: v.on === true, templateId, since: typeof v.since === "string" ? v.since : null, steps };
   }
   return out;
 }
@@ -53,10 +63,11 @@ export async function getAutoConfig(): Promise<AutoConfig> {
 }
 
 /** Turning one on starts from now: nothing that happened before it was on is sent. */
-export async function setAuto(key: AutoKey, next: { on: boolean; templateId: string | null }, now = new Date()): Promise<AutoConfig> {
+export async function setAuto(key: AutoKey, next: { on: boolean; templateId: string | null; steps?: (string | null)[] }, now = new Date()): Promise<AutoConfig> {
   const cfg = await getAutoConfig();
   const was = cfg[key];
-  cfg[key] = { on: next.on, templateId: next.templateId, since: next.on ? (was.on && was.since ? was.since : now.toISOString()) : null };
+  const steps = key === NO_ANSWER ? Array.from({ length: NA_STEPS }, (_, i) => (i === 0 ? next.templateId : (next.steps?.[i] ?? was.steps[i] ?? null))) : [];
+  cfg[key] = { on: next.on, templateId: next.templateId, since: next.on ? (was.on && was.since ? was.since : now.toISOString()) : null, steps };
   await prisma.setting.upsert({ where: { key: AUTO_KEY }, create: { key: AUTO_KEY, value: cfg as never }, update: { value: cfg as never } });
   return cfg;
 }
@@ -212,12 +223,46 @@ async function reminders(ctx: Ctx, key: "meetDayBefore" | "meet2h") {
   await waStep(ctx, key, items.filter((i) => !done.has(i.key)));
 }
 
+/**
+ * The messages to a client who didn't answer: new runs start after a missed call, runs whose client was reached stop,
+ * and the step that is due goes out (in the sending hours). After the third, the closing task.
+ */
 async function noAnswer(ctx: Ctx) {
-  const since = later(sinceOf(ctx.cfg.noAnswer), new Date(ctx.now.getTime() - 3 * DAY));
-  const leads = await prisma.lead.findMany({ where: { status: "noans", attempts: { gte: 3 }, lastActivityAt: { gte: since }, ...notImportedLead }, select: { id: true }, take: 200 });
-  const items = leads.map((l) => ({ key: `noAnswer:${l.id}`, leadId: l.id, meetingAt: null }));
-  const done = await doneKeys(items.map((i) => i.key));
-  await waStep(ctx, "noAnswer", items.filter((i) => !done.has(i.key)));
+  if (!waConfig()) return;
+  await startNoAnswerRuns(ctx.now, sinceOf(ctx.cfg.noAnswer));
+  const due = await prisma.leadFlow.findMany({ where: { kind: NO_ANSWER, status: "ACTIVE", nextAt: { lte: ctx.now } }, orderBy: { nextAt: "asc" }, take: 200 });
+  for (const f of due) {
+    const stop = await stopReason(f);
+    if (stop) {
+      await stopFlow(f.leadId, stop.why, { note: stop.note });
+      continue;
+    }
+    const step = f.step + 1;
+    if (step > NA_STEPS) {
+      await finishNoAnswer(f.id, f.leadId, ctx.now);
+      continue;
+    }
+    if (!ctx.inHours) continue;
+    const templateId = ctx.cfg.noAnswer.steps[step - 1];
+    const t = templateId ? ctx.tpl.get(templateId) : null;
+    // a step with no template is left out
+    if (!templateId) {
+      await prisma.leadFlow.update({ where: { id: f.id }, data: { step, nextAt: nextDue(step, ctx.now) } });
+      continue;
+    }
+    // a template Meta hasn't approved (yet): the step waits, and after two days it is dropped with the run
+    if (!t || t.status !== "APPROVED") {
+      if (f.nextAt && ctx.now.getTime() - f.nextAt.getTime() > NA_STALE_MS) await stopFlow(f.leadId, "template", { note: t ? `״${t.title}״` : null });
+      continue;
+    }
+    const key = `${NO_ANSWER}:${f.id}:${step}`;
+    const out = await once(key, NO_ANSWER, { leadId: f.leadId }, () => sendAutoTemplate(f.leadId, t, `${AUTOS.noAnswer.title}, הודעה ${step} מתוך ${NA_STEPS}`, null));
+    // the step was claimed before (another server, or a round that stopped half way): go by what happened to it
+    const done = out ?? (await prisma.automationRun.findUnique({ where: { key }, select: { status: true, detail: true } }));
+    if (!done || done.status === "SENDING") continue;
+    if (done.status === "SENT") await prisma.leadFlow.update({ where: { id: f.id }, data: { step, nextAt: nextDue(step, ctx.now) } });
+    else await stopFlow(f.leadId, done.status === "FAILED" ? "failed" : "template", { note: done.detail ?? null });
+  }
 }
 
 async function afterMeet(ctx: Ctx) {
@@ -305,7 +350,7 @@ export async function runAutomations(now = new Date()): Promise<void> {
   const cfg = await getAutoConfig();
   const on = AUTO_KEYS.filter((k) => cfg[k].on);
   if (!on.length) return;
-  const ids = on.map((k) => cfg[k].templateId).filter((x): x is string => !!x);
+  const ids = on.flatMap((k) => [cfg[k].templateId, ...cfg[k].steps]).filter((x): x is string => !!x);
   const [rules, tpls] = await Promise.all([getRules(), prisma.waTemplate.findMany({ where: { id: { in: ids } } })]);
   const ctx: Ctx = { now, cfg, rules, tpl: new Map(tpls.map((t) => [t.id, t])), inHours: inHours(rules, wall(now)) };
   for (const k of on) {
@@ -330,6 +375,9 @@ export function startAutomations() {
       await runAutomations();
       const { capiTick } = await import("./capi");
       await capiTick();
+      // the tax refunds' sheets: new rows, every few minutes
+      const { syncTaxSheetsIfStale } = await import("./taxSheets");
+      await syncTaxSheetsIfStale();
     } catch (e) {
       console.error("[automations] round failed", e);
     } finally {

@@ -1,4 +1,5 @@
 // Read models for the screens: everything returned here is plain JSON (dates as ISO strings).
+import { confirmedSoon } from "./confirm";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
@@ -9,17 +10,22 @@ import { buildQueue } from "./service";
 
 const RECENT_DONE_MS = 15 * 60_000;
 
-export type AgendaItem = { id: string; leadId: string | null; leadName: string; projectName: string; startAt: string; place: string; status: string; confirmed: boolean; hostName: string | null };
+export type AgendaItem = { id: string; leadId: string | null; leadName: string; projectName: string; startAt: string; place: string; status: string; sub: string | null; confirmed: boolean; hostName: string | null };
 export type TaskRow = { id: string; title: string; dueAt: string; done: boolean; state: TaskState; leadId: string | null; leadName: string | null; userName: string | null };
-export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number };
+export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; sub: string | null; conf: string | null; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number };
 
 export function leadScope(u: CurrentUser): Prisma.LeadWhereInput {
   return can(u, "leads.view_all") ? {} : { ownerId: u.id };
 }
 
 /** Conversations on the business WhatsApp number that a person sees: those of the clients they see. */
+/**
+ * The conversations a person sees: their own clients' (or every client's), and conversations with numbers that aren't
+ * clients ("לא משויכים") only with that permission.
+ */
 export function chatScope(u: CurrentUser): Prisma.WaChatWhereInput {
-  return can(u, "leads.view_all") ? {} : { lead: { ownerId: u.id } };
+  const clients: Prisma.WaChatWhereInput = can(u, "leads.view_all") ? { leadId: { not: null } } : { lead: { ownerId: u.id } };
+  return can(u, "whatsapp.unassigned") ? { OR: [clients, { leadId: null }] } : clients;
 }
 
 /** Open tasks, plus ones finished in the last few minutes so the list doesn't jump after a tap. */
@@ -40,7 +46,7 @@ export async function agendaFor(where: Prisma.MeetingWhereInput, now = new Date(
     orderBy: { startAt: "asc" },
     include: { lead: { select: { name: true } }, project: { select: { name: true } }, host: { select: { name: true } } },
   });
-  return rows.map((m) => ({ id: m.id, leadId: m.leadId, leadName: meetingClient(m), projectName: m.project?.name ?? "", startAt: m.startAt.toISOString(), place: m.place, status: m.status, confirmed: m.confirmed, hostName: m.host?.name ?? null }));
+  return rows.map((m) => ({ id: m.id, leadId: m.leadId, leadName: meetingClient(m), projectName: m.project?.name ?? "", startAt: m.startAt.toISOString(), place: m.place, status: m.status, sub: m.subStatus, confirmed: m.confirmed, hostName: m.host?.name ?? null }));
 }
 
 export async function queueRows(userId: string): Promise<QueueRow[]> {
@@ -48,14 +54,18 @@ export async function queueRows(userId: string): Promise<QueueRow[]> {
   if (!q.length) return [];
   const leads = await prisma.lead.findMany({
     where: { id: { in: q.map((x) => x.leadId) } },
-    include: { project: { select: { name: true } }, activities: { where: { kind: "wa" }, orderBy: { createdAt: "desc" }, take: 1, select: { text: true } } },
+    include: {
+      project: { select: { name: true } },
+      activities: { where: { kind: "wa" }, orderBy: { createdAt: "desc" }, take: 1, select: { text: true } },
+      meetings: { where: confirmedSoon(), orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
+    },
   });
   const byId = new Map(leads.map((l) => [l.id, l]));
   const rows: QueueRow[] = [];
   for (const x of q) {
     const l = byId.get(x.leadId);
     if (!l) continue;
-    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities[0]?.text ?? null, attempts: l.attempts });
+    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, sub: l.subStatus, conf: l.meetings[0]?.startAt.toISOString() ?? null, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities[0]?.text ?? null, attempts: l.attempts });
   }
   return rows;
 }

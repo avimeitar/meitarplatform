@@ -7,6 +7,7 @@ import { MeetingStatePill } from "@/components/crm/MeetingState";
 import { useDrawer } from "@/components/ui/Overlays";
 import { MS, type MeetingStatus } from "@/lib/crm/constants";
 import { dayFull, fT, iso, pad, wall, WD } from "@/lib/crm/dates";
+import { PERSON_COLORS } from "@/lib/crm/personColors";
 import { formatPhone } from "@/lib/phone";
 
 export type CalMeeting = {
@@ -16,6 +17,7 @@ export type CalMeeting = {
   startAt: string;
   place: string;
   status: string;
+  sub: string | null;
   confirmed: boolean;
   projectName: string;
   subject: string;
@@ -27,6 +29,9 @@ export type CalMeeting = {
   note: string;
   canEdit: boolean;
   phoneRaw: string;
+  /** the colour of whoever booked it, and of the stripe (the same; -1: none) */
+  tone: number;
+  stripe: number;
 };
 
 export type CalendarProps = {
@@ -42,7 +47,49 @@ export type CalendarProps = {
   /** a day of the whole team: one column per person */
   byPerson: boolean;
   dayHref: Record<string, string>;
+  /** colour each meeting by its person instead of its status */
+  byColor?: boolean;
 };
+
+/** a meeting's colours, by its person: fill, text, and the stripe of whoever booked it */
+function personStyle(m: CalMeeting): React.CSSProperties | undefined {
+  const c = PERSON_COLORS[m.tone];
+  if (!c) return undefined;
+  const s = PERSON_COLORS[m.stripe] ?? c;
+  return { ["--pc-bg" as string]: c.bg, ["--pc-ink" as string]: c.ink, ["--pc-bd" as string]: s.bd };
+}
+/** the day after a day key, as a key */
+function nextKey(k: string): string {
+  const d = parseKey(k);
+  d.setDate(d.getDate() + 1);
+  return iso(d);
+}
+/** A meeting today or tomorrow that is still to happen: has the client confirmed coming? Other meetings: no mark. */
+function confirmation(m: CalMeeting, todayKey: string, now: number | null): "yes" | "no" | null {
+  if (m.status !== "set" || (now !== null && stale(m, now))) return null;
+  const k = keyOf(m);
+  if (k !== todayKey && k !== nextKey(todayKey)) return null;
+  return m.confirmed ? "yes" : "no";
+}
+/** class names: by status, or by person with the status as a mark */
+function evClass(base: string, m: CalMeeting, byColor: boolean | undefined, now: number | null, todayKey: string) {
+  const st = MS[m.status as MeetingStatus]?.c ?? "";
+  const ok = m.confirmed && m.status === "set" ? " ok" : "";
+  const late = now !== null && stale(m, now) ? " stale" : "";
+  const cf = confirmation(m, todayKey, now);
+  return base + " " + st + ok + late + (cf ? " cf-" + cf : "") + (byColor && m.tone >= 0 ? " pc" : "");
+}
+/** the mark itself: a tag on the meeting */
+function ConfirmTag({ m, todayKey, now, short }: { m: CalMeeting; todayKey: string; now: number | null; short?: boolean }) {
+  const cf = confirmation(m, todayKey, now);
+  if (!cf) return null;
+  return (
+    <em className={"cf-tag " + cf}>
+      {cf === "yes" ? <Icon name="cc" /> : <Icon name="alert" />}
+      {short ? null : cf === "yes" ? "אישר/ה הגעה" : "עוד לא אישר/ה"}
+    </em>
+  );
+}
 
 /** pixels per hour: a day has room for more detail in each meeting */
 const hourPx = (mode: CalendarProps["mode"]) => (mode === "day" ? 76 : 56);
@@ -160,6 +207,7 @@ function TimeGrid({
   dayHref,
   byPerson,
   empty,
+  byColor,
 }: CalendarProps & {
   columns: { key: string; title: string; sub: string; day: string; list: CalMeeting[] }[];
   now: number | null;
@@ -255,8 +303,9 @@ function TimeGrid({
                 <button
                   key={m.id}
                   type="button"
-                  className={"cev " + (MS[m.status as MeetingStatus]?.c ?? "") + (m.confirmed && m.status === "set" ? " ok" : "") + (now !== null && stale(m, now) ? " stale" : "")}
+                  className={evClass("cev", m, byColor, now, todayKey)}
                   style={{
+                    ...(byColor ? personStyle(m) : {}),
                     top: Math.max(0, top),
                     height: LENGTH * PX - 3,
                     insetInlineStart: `calc(${lane} * (100% - 6px) / ${lanes} + 3px)`,
@@ -267,12 +316,13 @@ function TimeGrid({
                   onClick={() => open(m)}
                 >
                   <b>
-                    {m.confirmed && m.status === "set" ? <Icon name="cc" className="ev-ok" /> : null}
+                    <ConfirmTag m={m} todayKey={todayKey} now={now} short={mode !== "day" || lanes > 2} />
+                    {m.confirmed && m.status === "set" && !confirmation(m, todayKey, now) ? <Icon name="cc" className="ev-ok" /> : null}
                     {lanes < 3 && <span className="ev-t">{fT(new Date(m.startAt))} </span>}
                     {m.name}
                   </b>
                   <span>{[m.projectName || m.subject, mode === "day" || lanes === 1 ? m.place : ""].filter(Boolean).join(" · ")}</span>
-                  {(mode === "day" && !byPerson) || lanes === 1 ? <span className="ev-p">{m.person}</span> : null}
+                  {(mode === "day" && !byPerson) || lanes === 1 ? <span className="ev-p">{m.setByName ?? m.person}</span> : null}
                 </button>
               ))}
               {c.day === todayKey && nowTop !== null && <div className="cal-now" style={{ top: nowTop }} aria-hidden="true" />}
@@ -285,7 +335,7 @@ function TimeGrid({
   );
 }
 
-function MonthGrid({ days, month, todayKey, byDay, open, dayHref }: CalendarProps & { byDay: Map<string, CalMeeting[]>; open: (m: CalMeeting) => void }) {
+function MonthGrid({ days, month, todayKey, byDay, open, dayHref, byColor }: CalendarProps & { byDay: Map<string, CalMeeting[]>; open: (m: CalMeeting) => void }) {
   return (
     <div className="cal-wrap">
       <div className="cal-month">
@@ -306,7 +356,8 @@ function MonthGrid({ days, month, todayKey, byDay, open, dayHref }: CalendarProp
               </Link>
               <div className="mlist">
                 {list.slice(0, 3).map((m) => (
-                  <button key={m.id} type="button" className={"mev " + (MS[m.status as MeetingStatus]?.c ?? "")} title={describe(m)} aria-label={describe(m)} onClick={() => open(m)}>
+                  <button key={m.id} type="button" className={evClass("mev", m, byColor, null, todayKey)} style={byColor ? personStyle(m) : undefined} title={describe(m)} aria-label={describe(m)} onClick={() => open(m)}>
+                    <ConfirmTag m={m} todayKey={todayKey} now={null} short />
                     <span className="ev-t">{fT(new Date(m.startAt))}</span> {m.name}
                   </button>
                 ))}
@@ -334,7 +385,7 @@ function MeetingPeek({ m }: { m: CalMeeting }) {
         <b>
           {dayFull(start)} בשעה {fT(start)}
         </b>
-        <MeetingStatePill status={m.status} confirmed={m.confirmed} />
+        <MeetingStatePill status={m.status} confirmed={m.confirmed} sub={m.sub} startAt={m.startAt} />
       </p>
       <dl className="kv">
         <dt>איפה</dt>

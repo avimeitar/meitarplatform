@@ -3,6 +3,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { Icon } from "@/components/Icon";
 import { ST, ST_ORDER } from "@/lib/crm/constants";
 import { getLists } from "@/lib/lists";
+import { extraValue } from "@/lib/crm/extraStatus";
+import { CONF_FILTER, CONF_LABEL, confirmedSoon } from "@/lib/crm/confirm";
 import { fD, fT, wall } from "@/lib/crm/dates";
 import {
   ACT,
@@ -102,6 +104,7 @@ export default async function LeadsPage({
         project: { select: { name: true } },
         owner: { select: { name: true } },
         score: { select: { level: true, points: true } },
+        meetings: { where: confirmedSoon(), orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
       },
     }),
     prisma.lead.count({ where }),
@@ -178,6 +181,8 @@ export default async function LeadsPage({
     source: l.source,
     projectName: l.project?.name ?? "",
     status: l.status,
+    sub: l.subStatus,
+    conf: l.meetings[0]?.startAt.toISOString() ?? null,
     lostReason: l.lostReason,
     email: l.email,
     lastActivity: createdText(l.lastActivityAt),
@@ -394,7 +399,7 @@ export default async function LeadsPage({
                     name="status"
                     value={many(sp.status)}
                     placeholder="כל הסטטוסים"
-                    options={ST_ORDER.map((x) => [x, ST[x].l] as [string, string])}
+                    options={[...ST_ORDER.map((x) => [x, ST[x].l] as [string, string]), [CONF_FILTER.today, CONF_LABEL.today], [CONF_FILTER.tomorrow, CONF_LABEL.tomorrow], ...lists.leadExtra.map((x) => [extraValue(x.id), x.name] as [string, string])]}
                   />
                   {admin && (
                   <Pick

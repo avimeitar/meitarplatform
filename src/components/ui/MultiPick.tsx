@@ -125,7 +125,7 @@ export function MultiPick({
           <div className="fmulti-list">
             {list.map(([v, l]) => (
               <label key={v}>
-                <input type="checkbox" checked={sel.includes(v)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, v] : s.filter((x) => x !== v)))} />
+                <input type="checkbox" value={v} checked={sel.includes(v)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, v] : s.filter((x) => x !== v)))} />
                 {l}
               </label>
             ))}

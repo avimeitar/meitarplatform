@@ -127,6 +127,7 @@ async function ListView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; ctx: 
     startAt: m.startAt.toISOString(),
     place: m.place,
     status: m.status,
+    sub: m.subStatus,
     confirmed: m.confirmed,
     setByName: m.setBy?.name ?? m.repName ?? null,
     hostName: m.host?.name ?? null,

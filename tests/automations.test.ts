@@ -27,9 +27,14 @@ describe("when automations are due", () => {
   });
   it("a stored setting is read safely", () => {
     const c = cleanAutoConfig({ welcome: { on: true, templateId: "t1", since: "2026-12-10T08:00:00.000Z" }, meet2h: { on: "yes" } });
-    expect(c.welcome).toEqual({ on: true, templateId: "t1", since: "2026-12-10T08:00:00.000Z" });
+    expect(c.welcome).toEqual({ on: true, templateId: "t1", since: "2026-12-10T08:00:00.000Z", steps: [] });
     expect(c.meet2h.on).toBe(false);
-    expect(c.daily).toEqual({ on: false, templateId: null, since: null });
+    expect(c.daily).toEqual({ on: false, templateId: null, since: null, steps: [] });
+  });
+  it("the messages to a client who didn't answer keep a template per message, the first being the automation's own", () => {
+    const c = cleanAutoConfig({ noAnswer: { on: true, templateId: "t1", steps: ["x", 7, "t3", "t4"] } });
+    expect(c.noAnswer.steps).toEqual(["t1", null, "t3"]);
+    expect(cleanAutoConfig({ noAnswer: { templateId: "t1" } }).noAnswer.steps).toEqual(["t1", null, null]);
   });
 });
 

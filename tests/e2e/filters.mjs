@@ -108,14 +108,38 @@ const settle = async (p) => {
 /** A saved view's kept filters. */
 const cleanRow = (r) => (r?.params && typeof r.params === "object" ? r.params : {});
 const param = (p, name) => new URL(p.url()).searchParams.get(name) ?? "";
-/** The select inside a label whose hidden text names it ("פרויקט", "מקור הגעה"...). */
-const sel = (p, label) => p.locator(`label:has(> span:text-is("${label}")) select`).first();
-const options = (s) => s.evaluate((el) => [...el.options].map((o) => ({ value: o.value, label: o.textContent.trim() })));
-/** Pick an option the way a person does, and wait for the screen to follow. */
-async function choose(p, s, value, name) {
-  // the clients list keeps its filters in a box that opens with "סינון"
+/**
+ * A filter by the name it shows ("פרויקט", "מקור הגעה"...): a list with one choice (a select), or one that takes
+ * several (MultiPick: chips, and a list with check boxes that opens).
+ */
+const sel = (p, label) => p.locator(`label:has(> span:text-is("${label}")) select, .fmulti:has(> span:text-is("${label}"))`).first();
+const isMulti = (s) => s.evaluate((el) => el.classList.contains("fmulti"));
+/** The clients list keeps its filters in a box that opens with "סינון". */
+async function openFilters(p, s) {
   if (!(await s.isVisible()) && (await p.locator("details.fbox:not([open]) > summary").count())) await p.click("details.fbox > summary");
-  await s.selectOption(value);
+}
+/** Its choices, as { value, label }; "" is "all". */
+async function options(s) {
+  if (!(await isMulti(s))) return s.evaluate((el) => [...el.options].map((o) => ({ value: o.value, label: o.textContent.trim() })));
+  const p = s.page();
+  await openFilters(p, s);
+  await s.locator(".fmulti-btn").click();
+  const out = await s.locator(".fmulti-list input[type=checkbox]").evaluateAll((els) => els.map((e) => ({ value: e.value, label: e.parentElement.textContent.trim() })));
+  await p.keyboard.press("Escape");
+  return [{ value: "", label: "הכול" }, ...out];
+}
+/** What is chosen now ("a,b" for several). */
+const valueOf = async (s) => ((await isMulti(s)) ? s.locator("input[type=hidden]").inputValue() : s.inputValue());
+/** Pick one option the way a person does (or "" for all), and wait for the screen to follow. */
+async function choose(p, s, value, name) {
+  await openFilters(p, s);
+  if (await isMulti(s)) {
+    await s.locator(".fmulti-btn").click();
+    const pop = s.locator(".fmulti-pop");
+    if (await pop.locator("footer button.link:not([disabled])").count()) await pop.locator("footer button.link").click();
+    if (value) await pop.locator(`input[type=checkbox][value="${value}"]`).check();
+    await pop.locator("footer .btn").click();
+  } else await s.selectOption(value);
   await p.waitForURL((u) => (u.searchParams.get(name) ?? "") === value, { timeout: 15000 }).catch(() => {});
   await settle(p);
 }
@@ -192,7 +216,7 @@ try {
     const shown = await a.locator("table.leads tbody td.c-proj").allTextContents();
     const name = withLeads.find((x) => x.id === o.value)?.name ?? o.label;
     ok(`clients: project "${o.label}" shows only its clients`, shown.every((t) => t.trim() === name), shown.find((t) => t.trim() !== name));
-    ok(`clients: project "${o.label}" stays chosen`, (await sel(a, "פרויקט").inputValue()) === o.value);
+    ok(`clients: project "${o.label}" stays chosen`, (await valueOf(sel(a, "פרויקט"))) === o.value);
   }
   await choose(a, sel(a, "פרויקט"), "", "project");
   same("clients: back to all projects", await total(a), all);
@@ -299,7 +323,7 @@ try {
   }
   await viewLink(g, "mine").click();
   await settle(g);
-  ok("agent clients: no filter by client manager", (await g.locator('label:has(> span:text-is("מנהל לקוח")) select').count()) === 0);
+  ok("agent clients: no filter by client manager", (await sel(g, "מנהל לקוח").count()) === 0);
   await choose(g, sel(g, "סטטוס"), "process", "status");
   same(`agent clients: "mine" with a status`, await total(g), await L(`"ownerId" = $1 AND status = 'process'`, [agentId]));
   ok("agent clients: the filters stay open after a choice", await sel(g, "סטטוס").isVisible());
@@ -539,7 +563,7 @@ try {
   for (const o of calPeople) {
     await choose(a, sel(a, "של מי"), o.value, "person");
     same(`calendar: ${o.label}'s week`, await events(a), await M(`${WEEK[0]} AND ${HIDDEN} AND (m."setById" = $3 OR m."hostId" = $3)`, [...WEEK[1], o.value]));
-    ok(`calendar: ${o.label} stays chosen`, (await sel(a, "של מי").inputValue()) === o.value);
+    ok(`calendar: ${o.label} stays chosen`, (await valueOf(sel(a, "של מי"))) === o.value);
   }
   await choose(a, sel(a, "של מי"), "", "person");
   const calProjects = await options(sel(a, "פרויקט"));
@@ -606,7 +630,7 @@ try {
     await choose(a, sel(a, "מנהל לקוח"), o.value, "agent");
     await waitDeals(a);
     same(`deals: ${o.label}`, await dealsKpi(a), await L(`${DEALS[0]} AND "ownerId" = $3`, [...DEALS[1], o.value]));
-    ok(`deals: ${o.label} stays chosen`, (await sel(a, "מנהל לקוח").inputValue()) === o.value);
+    ok(`deals: ${o.label} stays chosen`, (await valueOf(sel(a, "מנהל לקוח"))) === o.value);
   }
   await choose(a, sel(a, "מנהל לקוח"), "", "agent");
   for (const o of (await options(sel(a, "פרויקט"))).filter((o) => o.value)) {
@@ -650,7 +674,7 @@ try {
   const rare = (await rows(`SELECT source FROM "Lead" GROUP BY 1 ORDER BY count(*), source LIMIT 1`))[0].source;
   await a.goto(`${BASE}/performance?p=3m&source=${encodeURIComponent(rare)}`);
   same(`performance: a rare source from a link ("${rare}")`, await tile(a), await L(`"createdAt" >= $1 AND "createdAt" < $2 AND source = $3`, [ts(new Date(now.getFullYear(), now.getMonth() - 2, 1)), ts(new Date()), rare]));
-  ok("performance: the rare source shows as chosen", (await sel(a, "מקור הגעה").inputValue()) === rare);
+  ok("performance: the rare source shows as chosen", (await valueOf(sel(a, "מקור הגעה"))) === rare);
 
   // =============================================================== audit log
   await a.goto(`${BASE}/audit`);
@@ -779,6 +803,9 @@ try {
 
   // WhatsApp, one client at a time from the person's own WhatsApp
   await bulkOpen("שליחת וואטסאפ");
+  // with the business number too, the sheet first asks which WhatsApp
+  const ownWa = a.locator('aside.drawer .opt:has-text("מהוואטסאפ שלי")');
+  if (await ownWa.count()) await ownWa.click();
   await a.locator("aside.drawer .opt").first().click();
   const waLinks = a.locator("aside.drawer .wa-list a");
   same("bulk: a WhatsApp button for each client", await waLinks.count(), 3);
@@ -798,7 +825,12 @@ try {
   ok("bulk: the whole filter can be chosen", (await a.locator(".bulk .linkish").textContent())?.includes(`${everyone.toLocaleString("he-IL")}`));
   await a.click(".bulk .linkish");
   ok("bulk: the bar says the whole filter is chosen", ((await a.locator(".bulk b").textContent()) ?? "").includes(`כל ${everyone.toLocaleString("he-IL")}`));
-  ok("bulk: no WhatsApp for the whole filter", !(await options(a.locator(".bulk select"))).some((o) => o.label === "שליחת וואטסאפ"));
+  // for the whole filter, WhatsApp goes only from the business number, not one by one from a phone
+  await a.locator(".bulk select").selectOption({ label: "שליחת וואטסאפ" });
+  await a.waitForSelector("aside.drawer");
+  ok("bulk: the whole filter gets WhatsApp only from the business number", (await a.locator('aside.drawer .opt:has-text("דיוור מהמספר העסקי")').count()) === 1 && (await a.locator('aside.drawer .opt:has-text("מהוואטסאפ שלי")').isDisabled()));
+  await a.click("aside.drawer .ib[aria-label='סגירה']");
+  await a.waitForSelector("aside.drawer", { state: "detached" }).catch(() => {});
   await a.locator(".bulk select").selectOption({ label: "הוספת הערה" });
   await a.fill("aside.drawer textarea", "הערה לכל הסינון");
   await bulkSubmit();

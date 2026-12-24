@@ -194,6 +194,8 @@ model Lead {
   projectId      String?
   project        Project?  @relation(fields: [projectId], references: [id])
   status         String    @default("new")
+  /// a status a manager added (רשימות והגדרות), standing on `status`
+  subStatus      String?
   lostReason     String?
   ownerId        String?
   owner          User?     @relation("LeadOwner", fields: [ownerId], references: [id])
@@ -220,6 +222,7 @@ model Lead {
   score       LeadScore?
   waChat      WaChat?
   broadcasts  BroadcastRecipient[]
+  flows       LeadFlow[]
 
   @@index([status])
   @@index([ownerId])
@@ -259,6 +262,8 @@ model Activity {
   userId    String?
   user      User?    @relation("ActivityUser", fields: [userId], references: [id])
   createdAt DateTime @default(now())
+  /// copied from another system (Fireberry): the same record is never copied twice
+  externalId String? @unique
 
   @@index([leadId, createdAt])
   @@index([userId, createdAt])
@@ -281,6 +286,10 @@ model Meeting {
   startAt    DateTime
   place      String
   status     String   @default("set") // set | cancel | held
+  /// a status a manager added, standing on `status`
+  subStatus  String?
+  /// the client's car, for the parking at the office
+  carNumber  String?
   confirmed  Boolean  @default(false)
   setById    String?
   setBy      User?    @relation("MeetingSetBy", fields: [setById], references: [id])
@@ -305,13 +314,15 @@ model Task {
   dueAt       DateTime
   done        Boolean   @default(false)
   doneAt      DateTime?
-  auto        String? // retry | callback | resched
+  auto        String? // retry | callback | resched | callnow (asked on WhatsApp) | closecheck (whether to close the client)
   voided      Boolean   @default(false)
   /// open | progress. Done and cancelled come from done and voided (cancelled = closed without being done).
   status      String    @default("open")
   /// when the reminder for the due time went out to the person's phone
   remindedAt  DateTime?
   createdById String?
+  /// copied from another system (Fireberry): the same task is never copied twice
+  externalId  String?   @unique
   createdAt   DateTime  @default(now())
 
   @@index([userId, done, dueAt])
@@ -754,6 +765,8 @@ model WaMessage {
   /// who sent it from the system
   userId      String?
   broadcastId String?
+  /// app: sent from the WhatsApp Business app on the phone (the number works in the app and in the system together)
+  via         String?
   deliveredAt DateTime?
   readAt      DateTime?
   createdAt   DateTime  @default(now())
@@ -820,3 +833,93 @@ model CampaignCost {
   @@unique([kind, name, month])
   @@index([month])
 }
+
+// ---------------------------------------------------------------- tax refunds (a separate business, for the system administrators only)
+
+/// A lead of the tax refund campaign. Kept apart from the real estate clients: no rep, automation or report sees it.
+model TaxLead {
+  id         String    @id @default(cuid())
+  name       String
+  phone      String    @unique
+  email      String?
+  /// new | noans | working | docs | filed | refunded | lost
+  status     String    @default("new")
+  campaign   String?
+  adset      String?
+  ad         String?
+  form       String?
+  platform   String?
+  /// the expected refund, and what the business earns from it (₪)
+  refund     Int?
+  fee        Int?
+  nextAt     DateTime?
+  lostReason String?
+  payload    Json?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  /// the last time it came in (again)
+  lastInAt   DateTime  @default(now())
+  notes      TaxNote[]
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([campaign])
+}
+
+model TaxNote {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      TaxLead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// note | status | in (came in again) | call
+  kind      String   @default("note")
+  text      String
+  byName    String?
+  createdAt DateTime @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+/// What a campaign of the tax refunds cost in a month (₪).
+model TaxCost {
+  id        String   @id @default(cuid())
+  campaign  String
+  month     String
+  amount    Int
+  /// "manual" (typed on the costs screen) or "meta" (pulled from the ad account, and pulled again over it)
+  source    String   @default("manual")
+  updatedAt DateTime @updatedAt
+
+  @@unique([campaign, month])
+}
+
+/// Messages that go out by themselves to one client, step after step: today the messages to a client who didn't
+/// answer the phone. One run per client at a time; it stops by itself when the client answers, writes, books a meeting
+/// or changes status, and an agent can stop it from the card.
+model LeadFlow {
+  id          String    @id @default(cuid())
+  leadId      String
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// noAnswer
+  kind        String
+  /// ACTIVE | DONE (every step went out) | STOPPED
+  status      String    @default("ACTIVE")
+  /// the steps that went out so far (0 before the first)
+  step        Int       @default(0)
+  /// when the next step is due
+  nextAt      DateTime?
+  /// what started it: the missed call
+  startedAt   DateTime
+  /// answered | replied | meeting | status | optout | manual | failed | template
+  stopWhy     String?
+  /// more about why it stopped, in words
+  stopNote    String?
+  stoppedAt   DateTime?
+  stoppedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([leadId, kind, startedAt])
+  @@index([status, nextAt])
+  @@index([leadId, kind])
+}
+

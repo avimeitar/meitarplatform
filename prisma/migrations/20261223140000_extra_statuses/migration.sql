@@ -1,0 +1,2 @@
+ALTER TABLE "Lead" ADD COLUMN "subStatus" TEXT;
+ALTER TABLE "Meeting" ADD COLUMN "subStatus" TEXT;

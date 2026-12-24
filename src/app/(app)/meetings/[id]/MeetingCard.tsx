@@ -1,7 +1,8 @@
 "use client";
 
+import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { logWhatsAppAction, updateMeetingAction } from "@/app/actions/leads";
 import { Icon } from "@/components/Icon";
 import { MeetingStateButtons, MeetingStatePill } from "@/components/crm/MeetingState";
@@ -17,6 +18,8 @@ export type MeetingCardData = {
   createdAt: string;
   place: string;
   status: string;
+  sub: string | null;
+  carNumber: string | null;
   confirmed: boolean;
   note: string;
   subject: string;
@@ -24,7 +27,7 @@ export type MeetingCardData = {
   setByName: string | null;
   host: { id: string; name: string } | null;
   project: { id: string; name: string } | null;
-  client: { name: string; leadId: string | null; phone: string; phoneRaw: string; email: string; status: string | null; ownerName: string | null };
+  client: { name: string; leadId: string | null; phone: string; phoneRaw: string; email: string; status: string | null; sub: string | null; ownerName: string | null };
   history: { id: string; text: string; at: string; by: string | null }[];
   canEdit: boolean;
 };
@@ -59,7 +62,7 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
               {dayFull(start)} בשעה {fT(start)}
             </span>
             <span>{m.place || OFFICE.place}</span>
-            <MeetingStatePill status={m.status} confirmed={m.confirmed} />
+            <MeetingStatePill status={m.status} confirmed={m.confirmed} sub={m.sub} startAt={m.startAt} />
           </p>
         </div>
         <div className="lead-actions">
@@ -138,6 +141,8 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
               </dd>
               <dt>איפה</dt>
               <dd>{m.place === OFFICE.place || !m.place ? OFFICE.address : m.place}</dd>
+              <dt>מספר רכב</dt>
+              <dd>{m.canEdit ? <CarNumber id={m.id} value={m.carNumber} /> : (m.carNumber ?? <span className="muted">לא נרשם</span>)}</dd>
               <dt>פרויקט</dt>
               <dd>
                 {m.canEdit ? (
@@ -175,7 +180,7 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
                 {fD(new Date(m.createdAt))}.{new Date(m.createdAt).getFullYear()}, {fT(new Date(m.createdAt))}
               </dd>
               <dt>אישור הגעה</dt>
-              <dd>{m.status === "set" ? (m.confirmed ? "ההגעה אושרה" : "עוד לא אושרה") : "—"}</dd>
+              <dd>{m.status === "set" ? (m.confirmed ? (confDay(m.startAt) ? CONF_LABEL[confDay(m.startAt)!] : "ההגעה אושרה") : "עוד לא אושרה") : "—"}</dd>
               {m.source && (
                 <>
                   <dt>מקור הגעה</dt>
@@ -224,7 +229,7 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
                 <>
                   <dt>סטטוס</dt>
                   <dd>
-                    <StatusPill status={m.client.status} />
+                    <StatusPill status={m.client.status} sub={m.client.sub} conf={m.status === "set" && m.confirmed ? m.startAt : null} />
                   </dd>
                 </>
               )}
@@ -245,7 +250,14 @@ export function MeetingCard({ m, people, projects }: { m: MeetingCardData; peopl
 /** The meeting's description: what it is about, what to prepare, anything worth knowing. */
 function Description({ id, note, canEdit }: { id: string; note: string; canEdit: boolean }) {
   const runner = useRunner();
+  // what is typed and not saved yet is kept in the browser, so a refresh (or a failed save) doesn't lose it
+  const draftKey = `meeting-note:${id}`;
   const [text, setText] = useState(note);
+  useEffect(() => {
+    const d = localStorage.getItem(draftKey);
+    if (d && d.trim() !== note.trim()) setText(d);
+    else localStorage.removeItem(draftKey);
+  }, [draftKey, note]);
   const [busy, setBusy] = useState(false);
   const changed = text.trim() !== note.trim();
   return (
@@ -258,7 +270,10 @@ function Description({ id, note, canEdit }: { id: string; note: string; canEdit:
           <label className="sr" htmlFor="mc-note">
             תיאור הפגישה
           </label>
-          <textarea id="mc-note" value={text} maxLength={2000} placeholder="על מה הפגישה, מה להכין, מה חשוב לדעת" onChange={(e) => setText(e.target.value)} />
+          <textarea id="mc-note" value={text} maxLength={8000} placeholder="על מה הפגישה, מה להכין, מה חשוב לדעת" onChange={(e) => {
+              setText(e.target.value);
+              localStorage.setItem(draftKey, e.target.value);
+            }} />
           <div className="row-end">
             <button
               type="button"
@@ -266,8 +281,9 @@ function Description({ id, note, canEdit }: { id: string; note: string; canEdit:
               disabled={!changed || busy}
               onClick={async () => {
                 setBusy(true);
-                await runner(updateMeetingAction(id, { note: text }));
+                const r = await runner(updateMeetingAction(id, { note: text }));
                 setBusy(false);
+                if (r.ok) localStorage.removeItem(draftKey);
               }}
             >
               {busy ? "שומרים…" : "שמירת התיאור"}
@@ -280,5 +296,39 @@ function Description({ id, note, canEdit }: { id: string; note: string; canEdit:
         <p className="empty">אין תיאור.</p>
       )}
     </div>
+  );
+}
+
+/** The client's car number, for the parking: saved when leaving the field or on Enter. */
+function CarNumber({ id, value }: { id: string; value: string | null }) {
+  const runner = useRunner();
+  const [v, setV] = useState(value ?? "");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (busy || v.trim() === (value ?? "")) return;
+    setBusy(true);
+    const r = await runner(updateMeetingAction(id, { carNumber: v }));
+    if (!r.ok) setV(value ?? "");
+    setBusy(false);
+  };
+  return (
+    <input
+      className="mc-car"
+      aria-label="מספר רכב"
+      dir="ltr"
+      inputMode="numeric"
+      maxLength={20}
+      placeholder="למשל 12-345-67"
+      value={v}
+      disabled={busy}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
   );
 }

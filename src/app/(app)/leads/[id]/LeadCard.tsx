@@ -3,22 +3,26 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { addNoteAction, addTaskAction, assignLeadAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
+import { addNoteAction, addTaskAction, assignLeadAction, confirmMeetingAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
+import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import { setConsentAction, setOptOutAction } from "@/app/actions/whatsapp";
+import { stopFlowAction } from "@/app/actions/leads";
 import { Icon, type IconName } from "@/components/Icon";
 import { useLists } from "@/components/ShellData";
+import { extraOf, extraValue } from "@/lib/crm/extraStatus";
 import { MeetingStateSelect } from "@/components/crm/MeetingState";
 import { firstName, initials, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, useMessages, waLink, type SheetLead } from "@/components/crm/Sheets";
 import { TaskList, type TaskItem } from "@/components/crm/TaskList";
 import { ScorePanel, type ScoreView } from "@/components/crm/Score";
 import { useToast } from "@/components/ui/Overlays";
+import { DEFAULT_DUE, DueChooser, dueInput, type Due } from "@/components/crm/DueChooser";
 import { useRunner } from "@/components/ui/useRunner";
 import { MAIN, ST, type LeadStatus } from "@/lib/crm/constants";
-import { addDays, dayFull, dayLabel, fD, fT, iso, nextWorkday, relTime, sod } from "@/lib/crm/dates";
+import { dayFull, dayLabel, fD, fT, iso, relTime } from "@/lib/crm/dates";
 
 export type Activity = { id: string; kind: string; direction: string | null; text: string; auto: string | null; tags: string[]; userName: string | null; createdAt: string };
-export type MeetingItem = { id: string; startAt: string; place: string; status: string; confirmed: boolean; projectName: string; setByName: string | null; hostName: string | null; canEdit: boolean };
+export type MeetingItem = { id: string; startAt: string; place: string; status: string; sub: string | null; confirmed: boolean; projectName: string; setByName: string | null; hostName: string | null; canEdit: boolean };
 export type LeadCardData = {
   /** when the server drew the card, so "upcoming" means the same on the server and in the browser */
   renderedAt: string;
@@ -31,6 +35,7 @@ export type LeadCardData = {
   projectId: string;
   projectName: string;
   status: string;
+  sub: string | null;
   lostReason: string | null;
   ownerId: string | null;
   ownerName: string | null;
@@ -45,6 +50,8 @@ export type LeadCardData = {
   optOut: string | null;
   /** messages from the client in the business number's conversation not read yet; null: this person has no conversations screen */
   waUnread: number | null;
+  /** the automatic messages to a client who didn't answer, while they run: how many went out, and when the next is due */
+  flow: { step: number; of: number; nextAt: string | null } | null;
   activities: Activity[];
   meetings: MeetingItem[];
   tasks: TaskItem[];
@@ -53,6 +60,15 @@ export type LeadCardData = {
 
 type Tab = "note" | "task" | "meet" | "wa";
 
+/** Where the automatic messages to a client who didn't answer stand, in one line. */
+function flowText(f: { step: number; of: number; nextAt: string | null }): string {
+  const next = f.nextAt ? new Date(f.nextAt) : null;
+  const when = next ? `${dayLabel(next)} ב-${fT(next)}` : "";
+  if (f.step === 0) return "הודעות וואטסאפ ללקוח שלא ענה: הראשונה יוצאת בקרוב, בשעות השליחה.";
+  if (f.step < f.of) return `הודעות וואטסאפ ללקוח שלא ענה: נשלחו ${f.step} מתוך ${f.of}${when ? `. הבאה ${when}` : ""}. הן נעצרות כשיש מענה.`;
+  return `נשלחו כל ${f.of} הודעות הוואטסאפ ללקוח שלא ענה.${when ? ` אם לא יהיה מענה עד ${when}, תיפתח משימה לסגור את הפנייה או להמשיך.` : ""}`;
+}
+
 const EV_ICON: Record<string, IconName> = { in: "in", call: "phone", miss: "phone-x", wa: "wa", status: "flag", meeting: "cal", note: "note", task: "check", system: "zap" };
 
 export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCardData; projects: { id: string; name: string }[]; people: { id: string; name: string }[]; perms: { edit: boolean; assign: boolean; del: boolean; assignTasks: boolean }; meId: string }) {
@@ -60,7 +76,13 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
   const sheets = useLeadSheets();
   const runner = useRunner();
   const toast = useToast();
-  const { reasons } = useLists();
+  const { reasons, leadExtra } = useLists();
+  const extra = extraOf(lead.status, lead.sub, leadExtra);
+  // meetings today and tomorrow: "מאושר להיום" / "מאושר למחר" confirms them
+  const soon = lead.meetings
+    .filter((m) => m.status === "set" && confDay(m.startAt, new Date(lead.renderedAt)))
+    .sort((a, b) => a.startAt.localeCompare(b.startAt));
+  const confirmedSoon = soon.find((m) => m.confirmed);
   const [lostOpen, setLostOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("note");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -76,7 +98,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
     if (!perms.edit) return;
     if (s === "lost") return setLostOpen((v) => !v);
     setLostOpen(false);
-    if (s === lead.status && s !== "noans") return;
+    if (s === lead.status && s !== "noans" && !extra) return;
     if (s === "won") return sheets.won(sl);
     runner(setLeadStatusAction(lead.id, s));
   }
@@ -158,6 +180,18 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
         )}
       </div>
 
+      {lead.flow && (
+        <div className="flow-strip" role="status">
+          <Icon name="wa" />
+          <span>{flowText(lead.flow)}</span>
+          {perms.edit && (
+            <button type="button" className="btn sm" onClick={() => runner(stopFlowAction(lead.id))}>
+              עצירת הודעות
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="panel line-panel">
         <ol className="metro" aria-label="שלב הלקוח. לחיצה על תחנה משנה את הסטטוס">
           {MAIN.map((s, i) => {
@@ -181,7 +215,23 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
               <button key={s} type="button" className={"exit " + (on ? "on " + ST[s].c : "")} aria-pressed={on && s !== "noans"} disabled={!perms.edit} onClick={() => setStatus(s)}>
                 {/* already "אין מענה": the button logs one more try, and says so */}
                 {on && s === "noans" ? "עוד ניסיון בלי מענה" : ST[s].l}
-                {on && s === "lost" && lead.lostReason ? `: ${lead.lostReason}` : ""}
+                {on && s === "lost" && lead.lostReason && !extra ? `: ${lead.lostReason}` : ""}
+              </button>
+            );
+          })}
+          {soon.map((m) => {
+            const day = confDay(m.startAt, new Date(lead.renderedAt))!;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                className={"exit " + (m.confirmed ? "on m-ok" : "")}
+                aria-pressed={m.confirmed}
+                disabled={!perms.edit || !m.canEdit}
+                title={m.confirmed ? "לחיצה מבטלת את אישור ההגעה" : `אישור הגעה לפגישה ב-${fT(new Date(m.startAt))}`}
+                onClick={() => runner(confirmMeetingAction(m.id, !m.confirmed))}
+              >
+                {CONF_LABEL[day]}
               </button>
             );
           })}
@@ -192,6 +242,31 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
             </span>
           )}
         </div>
+        {leadExtra.length > 0 && (
+          <div className="exits">
+            <span className="muted">סטטוס שלכם:</span>
+            {leadExtra.map((x) => {
+              const on = extra?.id === x.id;
+              return (
+                <button
+                  key={x.id}
+                  type="button"
+                  className={"exit " + (on ? "on " + (ST[x.base as LeadStatus]?.c ?? "") : "")}
+                  aria-pressed={on}
+                  disabled={!perms.edit}
+                  title={`מתנהג כמו ״${ST[x.base as LeadStatus]?.l ?? x.base}״`}
+                  onClick={() => {
+                    if (on) return;
+                    setLostOpen(false);
+                    runner(setLeadStatusAction(lead.id, extraValue(x.id)));
+                  }}
+                >
+                  {x.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {lostOpen && (
           <div className="reasons" role="group" aria-label="סיבה">
             {reasons.map((r) => (
@@ -358,12 +433,75 @@ function MeetingRow({ m, lead, canEdit }: { m: MeetingItem; lead: SheetLead; can
   );
 }
 
+/** Name, phone and email, changed by whoever works with the client. Saved together; the card's history says what changed. */
+function EditContact({ lead, onClose }: { lead: LeadCardData; onClose: () => void }) {
+  const runner = useRunner();
+  const parts = lead.name.trim().split(/\s+/);
+  const [first, setFirst] = useState(parts[0] ?? "");
+  const [last, setLast] = useState(parts.slice(1).join(" "));
+  const [phone, setPhone] = useState(lead.phone);
+  const [email, setEmail] = useState(lead.email ?? "");
+  const [err, setErr] = useState<{ field?: string; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const name = `${first.trim()} ${last.trim()}`.trim();
+    if (first.trim().length < 2 && name.length < 2) return setErr({ field: "name", text: "צריך שם" });
+    setBusy(true);
+    setErr(null);
+    const r = await runner(updateLeadAction(lead.id, { name, phone, email: email.trim() }));
+    setBusy(false);
+    if (r.ok) onClose();
+    else setErr({ field: r.field, text: r.error });
+  }
+  return (
+    <form className="edit-contact" onSubmit={save}>
+      <label className="fld">
+        <span>שם פרטי</span>
+        <input value={first} onChange={(e) => setFirst(e.target.value)} autoFocus aria-invalid={err?.field === "name"} />
+      </label>
+      <label className="fld">
+        <span>שם משפחה</span>
+        <input value={last} onChange={(e) => setLast(e.target.value)} />
+      </label>
+      <label className="fld">
+        <span>טלפון</span>
+        <input className="ltr" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} aria-invalid={err?.field === "phone"} />
+      </label>
+      <label className="fld">
+        <span>אימייל</span>
+        <input className="ltr" type="email" value={email} onChange={(e) => setEmail(e.target.value)} aria-invalid={err?.field === "email"} />
+      </label>
+      {err && <p className="form-error">{err.text}</p>}
+      <div className="row-btns">
+        <button type="submit" className="btn primary" disabled={busy}>
+          {busy ? "שומרים…" : "שמירת הפרטים"}
+        </button>
+        <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          ביטול
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function Details({ lead, projects, people, perms }: { lead: LeadCardData; projects: { id: string; name: string }[]; people: { id: string; name: string }[]; perms: { edit: boolean; assign: boolean } }) {
   const runner = useRunner();
   const created = new Date(lead.createdAt);
+  const [editing, setEditing] = useState(false);
   return (
     <div className="panel">
-      <h2 className="h-sm">פרטי הלקוח</h2>
+      <div className="panel-head">
+        <h2 className="h-sm">פרטי הלקוח</h2>
+        {perms.edit && !editing && (
+          <button type="button" className="btn sm" onClick={() => setEditing(true)}>
+            <Icon name="note" />
+            עריכת פרטים
+          </button>
+        )}
+      </div>
+      {editing && <EditContact lead={lead} onClose={() => setEditing(false)} />}
       <dl className="kv">
         <dt>טלפון</dt>
         <dd>
@@ -390,7 +528,7 @@ function Details({ lead, projects, people, perms }: { lead: LeadCardData; projec
         </dd>
         <dt>סטטוס</dt>
         <dd>
-          <StatusPill status={lead.status} />
+          <StatusPill status={lead.status} sub={lead.sub} conf={lead.meetings.find((m) => m.status === "set" && m.confirmed && confDay(m.startAt, new Date(lead.renderedAt)))?.startAt ?? null} />
         </dd>
         <dt>מנהל לקוח</dt>
         <dd>
@@ -575,32 +713,14 @@ function NoteComposer({ onSave }: { onSave: (text: string) => Promise<{ ok: bool
 function TaskComposer({ leadId, people, canAssign, meId, defaultUser }: { leadId: string; people: { id: string; name: string }[]; canAssign: boolean; meId: string; defaultUser: string; onDone: () => void }) {
   const runner = useRunner();
   const [title, setTitle] = useState("");
-  const next = nextWorkday();
-  const [day, setDay] = useState(iso(next));
-  const [time, setTime] = useState("10:00");
+  const [due, setDue] = useState<Due>(DEFAULT_DUE);
   const [userId, setUserId] = useState(canAssign ? defaultUser : meId);
   const [busy, setBusy] = useState(false);
-  const days = [sod(new Date()), ...Array.from({ length: 6 }, (_, i) => addDays(sod(new Date()), i + 1))].filter((d) => d.getDay() !== 6);
+  const when = dueInput(due);
   return (
     <div className="cpane">
       <textarea rows={2} placeholder="מה צריך לעשות?" aria-label="משימה" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <div className="frow">
-        <label className="fld">
-          <span>מתי</span>
-          <select value={day} onChange={(e) => setDay(e.target.value)}>
-            {days.map((d) => (
-              <option key={iso(d)} value={iso(d)}>
-                {dayLabel(d)}
-                {dayLabel(d).includes(" ") ? "" : ` (${fD(d)})`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="fld">
-          <span>שעה</span>
-          <input type="time" step={60} value={time} onChange={(e) => setTime(e.target.value)} />
-        </label>
-      </div>
+      <DueChooser value={due} onChange={setDue} />
       {canAssign && (
         <label className="fld">
           <span>למי</span>
@@ -619,12 +739,16 @@ function TaskComposer({ leadId, people, canAssign, meId, defaultUser }: { leadId
         <button
           type="button"
           className="btn primary"
-          disabled={title.trim().length < 2 || busy}
+          disabled={title.trim().length < 2 || !when || busy}
           onClick={async () => {
+            if (!when) return;
             setBusy(true);
-            const r = await runner(addTaskAction({ title, day, time, userId, leadId }));
+            const r = await runner(addTaskAction({ title, ...when, userId, leadId }));
             setBusy(false);
-            if (r.ok) setTitle("");
+            if (r.ok) {
+              setTitle("");
+              setDue(DEFAULT_DUE);
+            }
           }}
         >
           {busy ? "מוסיפים…" : "הוספת משימה"}

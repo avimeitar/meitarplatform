@@ -2,10 +2,11 @@
 // failed), the clients' messages, and Meta's answers about templates. Meta may send a delivery more than once;
 // nothing here is done twice.
 import { prisma } from "@/lib/db";
-import { normalizePhone, formatPhone } from "@/lib/phone";
+import { normalizePhone } from "@/lib/phone";
 import { sendToUser } from "@/lib/push";
-import { Recorder } from "@/lib/undo";
-import * as crm from "@/lib/crm/service";
+import { stopFlow } from "@/lib/flows";
+import { unknownMode } from "./unassigned";
+import { takeAct } from "./acts";
 import { apiSendText } from "./api";
 import { waConfig } from "./config";
 import { chatFor, previewOf, waActivity } from "./chat";
@@ -96,27 +97,76 @@ function readMessage(m: InMessage): { kind: string; text: string; mediaId?: stri
   return { kind: "unsupported", text: "הודעה מסוג שהמערכת לא מציגה. אפשר לראות אותה באפליקציית הוואטסאפ העסקית" };
 }
 
-/** The client of a phone number; a new number becomes a new client from the source "וואטסאפ". */
-async function leadFor(phone: string, name: string | null): Promise<{ id: string; ownerId: string | null; name: string }> {
-  const found = await prisma.lead.findUnique({ where: { phone }, select: { id: true, ownerId: true, name: true } });
-  if (found) return found;
-  const made = await prisma.$transaction(async (tx) => {
-    const rec = new Recorder(tx);
-    return crm.createOrMergeLead(tx, rec, { name: name?.trim() || formatPhone(phone), phone, source: "וואטסאפ", owner: "default" }, null);
-  });
-  const lead = await prisma.lead.findUniqueOrThrow({ where: { id: made.leadId }, select: { id: true, ownerId: true, name: true } });
-  return lead;
+type Echo = {
+  id: string;
+  from?: string;
+  /** the client's number; Meta leaves it out when the client hides it */
+  to?: string;
+  timestamp?: string;
+  type: string;
+  text?: { body?: string };
+  revoke?: { original_message_id?: string };
+  edit?: { original_message_id?: string; message?: { type?: string; text?: { body?: string } } };
+} & Partial<Record<"image" | "video" | "audio" | "document" | "sticker", { id?: string; mime_type?: string; caption?: string; filename?: string }>>;
+
+/**
+ * A message someone sent from the WhatsApp Business app on the phone (the number works in the app and in the system
+ * together). It joins the conversation as sent from the app, and counts as the client's last activity. A number that
+ * is not a client gets a conversation of its own, under "לא משויכים", and no client card.
+ */
+async function takeEcho(e: Echo): Promise<"dropped" | void> {
+  if (!e?.id) return;
+  if (await prisma.waMessage.findUnique({ where: { waId: e.id }, select: { id: true } })) return;
+  // deleted or edited in the app: the message as it is now
+  if (e.type === "revoke") {
+    if (e.revoke?.original_message_id) await prisma.waMessage.updateMany({ where: { waId: e.revoke.original_message_id }, data: { kind: "text", text: "ההודעה נמחקה באפליקציה", mediaId: null } });
+    return;
+  }
+  if (e.type === "edit") {
+    const body = e.edit?.message?.text?.body;
+    if (e.edit?.original_message_id && body) await prisma.waMessage.updateMany({ where: { waId: e.edit.original_message_id }, data: { text: body } });
+    return;
+  }
+  const digits = (e.to ?? "").replace(/\D/g, "");
+  if (!digits) return;
+  const phone = normalizePhone(`+${digits}`) ?? `+${digits}`;
+  const at = e.timestamp && /^\d+$/.test(e.timestamp) ? new Date(Number(e.timestamp) * 1000) : new Date();
+  const r = readMessage({ ...e, from: digits } as InMessage);
+  const lead = await prisma.lead.findUnique({ where: { phone }, select: { id: true } });
+  // to a number that isn't a client: a private message, not saved (unless the settings keep such conversations)
+  if (!lead && (await unknownMode()) === "drop") return "dropped";
+  const chat = await chatFor(phone, lead?.id ?? null);
+  try {
+    await prisma.waMessage.create({
+      data: { chatId: chat.id, direction: "out", waId: e.id, kind: r.kind, text: r.text, mediaId: r.mediaId ?? null, mediaType: r.mediaType ?? null, mediaName: r.mediaName ?? null, status: "SENT", via: "app", createdAt: at },
+    });
+  } catch (err) {
+    if ((err as { code?: string }).code === "P2002") return;
+    throw err;
+  }
+  // someone answered from the phone: the conversation no longer waits for a reply in the system
+  await prisma.waChat.update({ where: { id: chat.id }, data: { lastAt: chat.lastAt > at ? chat.lastAt : at, preview: previewOf(r.kind, r.text), unread: 0, listed: true } });
+  if (lead) {
+    await waActivity(lead.id, { direction: "out", text: r.text || previewOf(r.kind, ""), auto: "נשלח מאפליקציית וואטסאפ בטלפון", touch: true });
+    // someone is talking with the client: the automatic messages stop
+    await stopFlow(lead.id, "app");
+  }
 }
 
-/** One message from a client. */
-async function takeMessage(m: InMessage, profileName: string | null): Promise<void> {
+/**
+ * One message to the business number. From a client it goes into the client's conversation and card. A number that
+ * isn't a client is not saved at all (the number may be someone's private WhatsApp too), unless the settings keep such
+ * messages: then it stays a conversation of its own under "לא משויכים", with no card, client manager or alert.
+ */
+async function takeMessage(m: InMessage, profileName: string | null): Promise<"dropped" | void> {
   if (!m?.id || !m.from) return;
   if (await prisma.waMessage.findUnique({ where: { waId: m.id }, select: { id: true } })) return;
   const phone = normalizePhone(`+${m.from.replace(/\D/g, "")}`) ?? `+${m.from.replace(/\D/g, "")}`;
   const at = m.timestamp && /^\d+$/.test(m.timestamp) ? new Date(Number(m.timestamp) * 1000) : new Date();
   const r = readMessage(m);
-  const lead = await leadFor(phone, profileName);
-  const chat = await chatFor(phone, lead.id);
+  const lead = await prisma.lead.findUnique({ where: { phone }, select: { id: true, ownerId: true, name: true } });
+  if (!lead && (await unknownMode()) === "drop") return "dropped";
+  const chat = await chatFor(phone, lead?.id ?? null);
   try {
     await prisma.waMessage.create({
       data: { chatId: chat.id, direction: "in", waId: m.id, kind: r.kind, text: r.text, replyTo: m.context?.id ?? (m.type === "reaction" ? (m.reaction?.message_id ?? null) : null), mediaId: r.mediaId ?? null, mediaType: r.mediaType ?? null, mediaName: r.mediaName ?? null, status: "RECEIVED", createdAt: at },
@@ -139,6 +189,9 @@ async function takeMessage(m: InMessage, profileName: string | null): Promise<vo
       ...(profileName ? { profileName } : {}),
     },
   });
+
+  // not a client: kept in the conversation, nothing else
+  if (!lead) return;
 
   // an answer to a broadcast
   const rcp = m.context?.id
@@ -166,8 +219,19 @@ async function takeMessage(m: InMessage, profileName: string | null): Promise<vo
     }
   }
 
-  // the client manager hears about it on the phone
-  if (lead.ownerId && !reaction)
+  // any answer stops the automatic messages; a tap on an acting button does more (a task, a choice of time or reason)
+  let acted: Awaited<ReturnType<typeof takeAct>> = null;
+  if (!reaction) {
+    try {
+      if (r.kind === "button" || r.kind === "interactive") acted = await takeAct(lead, { id: chat.id, phone }, r.payload);
+      if (!acted) await stopFlow(lead.id, "replied");
+    } catch (e) {
+      console.error("[whatsapp] could not act on a tap", e);
+    }
+  }
+
+  // the client manager hears about it on the phone (unless the tap already sent its own alert)
+  if (lead.ownerId && !reaction && acted !== "alerted")
     await sendToUser(lead.ownerId, { title: `וואטסאפ מ${lead.name}`, body: preview, url: `/whatsapp?c=${chat.id}`, tag: `wa-${chat.id}` }).catch((e) => console.error("[whatsapp] notification failed", e));
 }
 
@@ -213,9 +277,48 @@ async function takeCategoryUpdate(v: { message_template_id?: string | number; pr
 export const PHONE_KEY = "whatsapp.phone";
 /** When the last delivery came from Meta, to show the webhook works. */
 export const HOOK_KEY = "whatsapp.lastHook";
+/** The last deliveries from Meta, in short, for the settings screen: what came and what became of it. */
+export const HOOK_LOG_KEY = "whatsapp.hookLog";
+/** Meta's last word about the account, e.g. that it disconnected the number from the system. */
+export const ACCOUNT_KEY = "whatsapp.account";
+
+/** One delivery, in short: what it held and what became of it. No message text and no numbers of clients. */
+export type DeliveryNote = { at: string; fields: string[]; messages: number; statuses: number; echoes: number; skipped: string[]; errors: string[] };
+export const newNote = (): DeliveryNote => ({ at: new Date().toISOString(), fields: [], messages: 0, statuses: 0, echoes: 0, skipped: [], errors: [] });
+
+/** Deliveries turned away because the signature didn't match: how many, and the last one. Written at most once a minute. */
+export const BAD_SIG_KEY = "whatsapp.badSignature";
+let badSigAt = 0;
+let badSigPending = 0;
+export async function noteBadSignature(now = Date.now()): Promise<void> {
+  badSigPending++;
+  if (now - badSigAt < 60_000) return;
+  badSigAt = now;
+  const add = badSigPending;
+  badSigPending = 0;
+  const row = await prisma.setting.findUnique({ where: { key: BAD_SIG_KEY } });
+  const prev = (row?.value ?? {}) as { count?: number };
+  const value = { count: (prev.count ?? 0) + add, at: new Date(now).toISOString() };
+  await prisma.setting.upsert({ where: { key: BAD_SIG_KEY }, create: { key: BAD_SIG_KEY, value: value as never }, update: { value: value as never } });
+}
+
+/** Keeps the last 30 notes. */
+export async function logDelivery(note: DeliveryNote): Promise<void> {
+  const row = await prisma.setting.findUnique({ where: { key: HOOK_LOG_KEY } });
+  const list = [note, ...(Array.isArray(row?.value) ? (row.value as DeliveryNote[]) : [])].slice(0, 30);
+  await prisma.setting.upsert({ where: { key: HOOK_LOG_KEY }, create: { key: HOOK_LOG_KEY, value: list as never }, update: { value: list as never } });
+}
+
+/** A change about another phone number of the same app (Meta's test number, say) is left alone. */
+function otherNumber(v: Json): string | null {
+  const cfg = waConfig();
+  const id = (v.metadata as { phone_number_id?: unknown } | undefined)?.phone_number_id;
+  if (!cfg || cfg.fake || id == null || String(id) === cfg.phoneId) return null;
+  return String(id);
+}
 
 /** One delivery: every change in it. Returns how many could not be taken, so Meta sends the delivery again. */
-export async function takeDelivery(body: unknown): Promise<number> {
+export async function takeDelivery(body: unknown, note: DeliveryNote = newNote()): Promise<number> {
   const b = body as { object?: string; entry?: { changes?: { field?: string; value?: Json }[] }[] };
   if (b?.object !== "whatsapp_business_account" || !Array.isArray(b.entry)) return 0;
   let failed = 0;
@@ -224,20 +327,50 @@ export async function takeDelivery(body: unknown): Promise<number> {
       await fn();
     } catch (e) {
       failed++;
+      note.errors.push(`${what}: ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200)}`);
       console.error(`[whatsapp] could not take ${what}`, e);
     }
   };
   for (const e of b.entry) {
     for (const c of Array.isArray(e?.changes) ? e.changes : []) {
       const v = (c?.value ?? {}) as Json;
+      if (c?.field && !note.fields.includes(c.field)) note.fields.push(c.field);
+      if ((c?.field === "messages" || c?.field === "smb_message_echoes") && otherNumber(v)) {
+        note.skipped.push(`עדכון של מספר אחר באפליקציה (${otherNumber(v)})`);
+        continue;
+      }
       if (c?.field === "messages") {
         const contacts = (Array.isArray(v.contacts) ? v.contacts : []) as { wa_id?: string; profile?: { name?: string } }[];
-        for (const s of (Array.isArray(v.statuses) ? v.statuses : []) as WaStatus[]) await safely("status", () => takeStatus(s));
+        const statuses = (Array.isArray(v.statuses) ? v.statuses : []) as WaStatus[];
+        note.statuses += statuses.length;
+        for (const s of statuses) await safely("status", () => takeStatus(s));
         for (const m of (Array.isArray(v.messages) ? v.messages : []) as InMessage[]) {
+          // a client who hides the phone number (a WhatsApp username): the system works by numbers
+          if (!m?.from) {
+            note.skipped.push("הודעה מלקוח שמסתיר את מספר הטלפון");
+            continue;
+          }
+          note.messages++;
           const name = contacts.find((x) => x.wa_id === m.from)?.profile?.name ?? contacts[0]?.profile?.name ?? null;
-          await safely("message", () => takeMessage(m, name));
+          await safely("message", async () => {
+            if ((await takeMessage(m, name)) === "dropped") note.skipped.push("הודעה ממספר שאינו לקוח: לא נשמרה");
+          });
         }
-      } else if (c?.field === "message_template_status_update") await safely("template update", () => takeTemplateUpdate(v as TemplateUpdate));
+      } else if (c?.field === "smb_message_echoes") {
+        for (const m of (Array.isArray(v.message_echoes) ? v.message_echoes : []) as Echo[]) {
+          note.echoes++;
+          await safely("message from the app", async () => {
+            if ((await takeEcho(m)) === "dropped") note.skipped.push("הודעה מהטלפון למספר שאינו לקוח: לא נשמרה");
+          });
+        }
+      } else if (c?.field === "account_update") {
+        await safely("account update", async () => {
+          const value = { event: typeof v.event === "string" ? v.event : null, reason: typeof v.reason === "string" ? v.reason : null, at: new Date().toISOString() };
+          await prisma.setting.upsert({ where: { key: ACCOUNT_KEY }, create: { key: ACCOUNT_KEY, value: value as never }, update: { value: value as never } });
+        });
+      } else if (c?.field === "history") note.skipped.push("היסטוריית שיחות מהאפליקציה (לא נקלטת)");
+      else if (c?.field === "smb_app_state_sync") note.skipped.push("אנשי קשר מהאפליקציה (לא נקלטים)");
+      else if (c?.field === "message_template_status_update") await safely("template update", () => takeTemplateUpdate(v as TemplateUpdate));
       else if (c?.field === "template_category_update") await safely("category update", () => takeCategoryUpdate(v));
       else if (c?.field === "phone_number_quality_update") {
         await safely("quality update", async () => {

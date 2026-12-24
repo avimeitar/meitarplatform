@@ -107,6 +107,30 @@ export async function apiSendText(cfg: WaConfig, to: string, text: string, reply
   return id;
 }
 
+/** Choices the client answers with one tap, inside the 24 hours: up to 3 buttons, or a list of up to 10. */
+export type Interactive =
+  | { type: "button"; body: string; buttons: { id: string; title: string }[] }
+  | { type: "list"; body: string; button: string; rows: { id: string; title: string }[] };
+
+export async function apiSendInteractive(cfg: WaConfig, to: string, x: Interactive): Promise<string> {
+  if (cfg.fake) {
+    const id = fakeId();
+    fakeStatuses(id, to);
+    return id;
+  }
+  const action =
+    x.type === "button"
+      ? { buttons: x.buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id, title: b.title.slice(0, 20) } })) }
+      : { button: x.button.slice(0, 20), sections: [{ title: x.button.slice(0, 24), rows: x.rows.slice(0, 10).map((r) => ({ id: r.id, title: r.title.slice(0, 24) })) }] };
+  const r = await call<{ messages?: { id: string }[] }>(cfg, `${cfg.phoneId}/messages`, {
+    method: "POST",
+    body: { messaging_product: "whatsapp", recipient_type: "individual", to, type: "interactive", interactive: { type: x.type, body: { text: x.body }, action } },
+  });
+  const id = r.messages?.[0]?.id;
+  if (!id) throw new WaApiError("Meta did not return a message id", 131000);
+  return id;
+}
+
 /** Blue ticks for the client: their message was read. */
 export async function apiMarkRead(cfg: WaConfig, waId: string): Promise<void> {
   if (cfg.fake) return;
@@ -134,6 +158,23 @@ export type PhoneInfo = { display_phone_number?: string; verified_name?: string;
 export async function apiSubscribeApp(cfg: WaConfig): Promise<void> {
   if (cfg.fake) return;
   await call<{ success?: boolean }>(cfg, `${cfg.wabaId}/subscribed_apps`, { method: "POST" });
+}
+
+/**
+ * Where Meta sends this number's updates: an address set for the number itself wins over one set for the account, and
+ * that over the app's own webhook. And which apps get the account's updates. Each part is null when Meta wouldn't say.
+ */
+export type HookRoute = { url: string | null; level: "phone" | "account" | "app" | null; apps: string[] | null };
+export async function apiHookRoute(cfg: WaConfig): Promise<HookRoute> {
+  if (cfg.fake) return { url: null, level: null, apps: null };
+  const [conf, subs] = await Promise.all([
+    call<{ webhook_configuration?: { phone_number?: string; whatsapp_business_account?: string; application?: string } }>(cfg, cfg.phoneId, { query: { fields: "webhook_configuration" } }).catch(() => null),
+    call<{ data?: { whatsapp_business_api_data?: { name?: string; id?: string }; override_callback_uri?: string }[] }>(cfg, `${cfg.wabaId}/subscribed_apps`).catch(() => null),
+  ]);
+  const w = conf?.webhook_configuration;
+  const [url, level]: [string | null, HookRoute["level"]] = w?.phone_number ? [w.phone_number, "phone"] : w?.whatsapp_business_account ? [w.whatsapp_business_account, "account"] : w?.application ? [w.application, "app"] : [null, null];
+  const apps = subs?.data ? subs.data.map((a) => `${a.whatsapp_business_api_data?.name ?? a.whatsapp_business_api_data?.id ?? "?"}${a.override_callback_uri ? ` (לכתובת ${a.override_callback_uri})` : ""}`) : null;
+  return { url, level, apps };
 }
 
 export async function apiPhoneInfo(cfg: WaConfig): Promise<PhoneInfo> {

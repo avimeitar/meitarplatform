@@ -19,12 +19,12 @@ const NewLeadCtx = createContext<(prefill?: string) => void>(() => {});
 export const useNewLead = () => useContext(NewLeadCtx);
 
 /** management: the system administrators, who see the management screens and look different in the menu */
-export type ShellUser = { id: string; name: string; firstName: string; roleName: string; permissions: Permission[]; management?: boolean };
+export type ShellUser = { id: string; name: string; firstName: string; roleName: string; permissions: Permission[]; management?: boolean; tax?: boolean };
 export type NavCounts = Partial<Record<"work" | "leads" | "wa" | "meetings" | "tasks", number>>;
 
 // hours: shown to whoever reports hours, and to whoever manages them
 export type SavedViewLink = { id: string; name: string; href: string };
-type NavItem = { href: string; label: string; icon: IconName; key?: keyof NavCounts; need?: Permission[]; hours?: true; admin?: true };
+type NavItem = { href: string; label: string; icon: IconName; key?: keyof NavCounts; need?: Permission[]; hours?: true; admin?: true; tax?: true };
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "עבודה יומית",
@@ -47,6 +47,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/projects", label: "פרויקטים", icon: "grid", need: ["reports.view"] },
       { href: "/deals", label: "עסקאות סגורות", icon: "key", need: ["reports.view"] },
       { href: "/campaigns", label: "עלות לליד ולעסקה", icon: "mega", admin: true },
+      { href: "/tax", label: "החזרי מס", icon: "key", tax: true },
     ],
   },
   {
@@ -120,7 +121,7 @@ function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, v
         </div>
         <nav className="nav" aria-label="ניווט ראשי">
           {NAV.map((g) => {
-            const items = g.items.filter((it) => (it.admin ? !!user.management : it.hours ? shift.tracked || has("hours.manage") : !it.need || it.need.some(has)));
+            const items = g.items.filter((it) => (it.tax ? !!user.tax : it.admin ? !!user.management : it.hours ? shift.tracked || has("hours.manage") : !it.need || it.need.some(has)));
             if (!items.length) return null;
             return (
               <div key={g.group}>
@@ -129,7 +130,7 @@ function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, v
                   const n = it.key ? counts[it.key] : 0;
                   return (
                     <Fragment key={it.href}>
-                      <Link href={it.href} className={active(it.href) ? "on" : ""} aria-current={active(it.href) ? "page" : undefined}>
+                      <Link href={it.href} className={(active(it.href) ? "on" : "") + (it.tax ? " nav-tax" : "")} aria-current={active(it.href) ? "page" : undefined}>
                         <Icon name={it.icon} />
                         {it.label}
                         {n ? <span className="count">{n}</span> : null}

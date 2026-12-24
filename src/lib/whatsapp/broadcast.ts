@@ -8,7 +8,7 @@ import { leadsQuery, VIEW_KEYS } from "@/lib/crm/leadViews";
 import { leadScope } from "@/lib/crm/views";
 import { waDigits } from "@/lib/phone";
 import type { CurrentUser } from "@/lib/session";
-import { apiPhoneInfo, apiSendTemplate, WaApiError, type PhoneInfo } from "./api";
+import { apiHookRoute, apiPhoneInfo, apiSendTemplate, WaApiError, type HookRoute, type PhoneInfo } from "./api";
 import { waConfig, WaUserError, type WaConfig } from "./config";
 import { chatFor, previewOf, requireConfig } from "./chat";
 import { waErrorInfo } from "./errors";
@@ -89,7 +89,7 @@ export async function planAudience(u: CurrentUser, b: { audience: unknown; skipR
 
 export const TIER_LIMIT: Record<string, number> = { TIER_50: 50, TIER_250: 250, TIER_1K: 1000, TIER_2K: 2000, TIER_10K: 10_000, TIER_100K: 100_000, TIER_UNLIMITED: 1_000_000 };
 
-export type PhoneState = PhoneInfo & { at?: string; qualityEvent?: string | null; limit?: string | null; error?: string | null };
+export type PhoneState = PhoneInfo & { at?: string; qualityEvent?: string | null; limit?: string | null; error?: string | null; route?: HookRoute | null };
 
 export async function phoneState(): Promise<PhoneState> {
   const row = await prisma.setting.findUnique({ where: { key: PHONE_KEY } });
@@ -102,7 +102,8 @@ export async function refreshPhone(cfg: WaConfig | null = waConfig()): Promise<P
   let next: PhoneState;
   if (!cfg) return prev;
   try {
-    next = { ...prev, ...(await apiPhoneInfo(cfg)), at: new Date().toISOString(), error: null };
+    const [info, route] = await Promise.all([apiPhoneInfo(cfg), apiHookRoute(cfg).catch(() => null)]);
+    next = { ...prev, ...info, route, at: new Date().toISOString(), error: null };
   } catch (e) {
     next = { ...prev, at: new Date().toISOString(), error: e instanceof WaApiError && e.code != null ? waErrorInfo(e.code, e.message).text : "לא הצלחנו להגיע ל-Meta" };
   }

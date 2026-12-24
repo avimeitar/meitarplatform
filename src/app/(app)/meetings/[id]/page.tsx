@@ -14,7 +14,7 @@ export default async function MeetingPage({ params }: { params: Promise<{ id: st
   const m = await prisma.meeting.findUnique({
     where: { id },
     include: {
-      lead: { select: { id: true, name: true, phone: true, email: true, source: true, status: true, ownerId: true, owner: { select: { name: true } } } },
+      lead: { select: { id: true, name: true, phone: true, email: true, source: true, status: true, subStatus: true, ownerId: true, owner: { select: { name: true } } } },
       project: { select: { id: true, name: true } },
       setBy: { select: { name: true } },
       host: { select: { id: true, name: true } },
@@ -37,6 +37,8 @@ export default async function MeetingPage({ params }: { params: Promise<{ id: st
     createdAt: m.createdAt.toISOString(),
     place: m.place,
     status: m.status,
+    sub: m.subStatus,
+    carNumber: m.carNumber,
     confirmed: m.confirmed,
     note: m.note ?? "",
     subject: m.subject ?? "",
@@ -51,6 +53,7 @@ export default async function MeetingPage({ params }: { params: Promise<{ id: st
       phoneRaw: m.lead?.phone ?? "",
       email: m.lead?.email ?? "",
       status: m.lead?.status ?? null,
+      sub: m.lead?.subStatus ?? null,
       ownerName: m.lead?.owner?.name ?? null,
     },
     history: history.map((a) => ({ id: a.id, text: a.text, at: a.createdAt.toISOString(), by: a.user?.name ?? null })),

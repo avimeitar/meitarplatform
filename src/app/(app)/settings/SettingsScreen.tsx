@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { saveLabelsAction, saveMessagesAction, saveReasonsAction, saveSourcesAction, setLeadOwnerAction, setMeetingHostAction } from "@/app/actions/lists";
+import { saveExtraStatusesAction, saveLabelsAction, saveMessagesAction, saveReasonsAction, saveSourcesAction, setLeadOwnerAction, setMeetingHostAction } from "@/app/actions/lists";
 import { Icon } from "@/components/Icon";
 import { useShellData } from "@/components/ShellData";
 import { useRunner } from "@/components/ui/useRunner";
@@ -9,6 +9,7 @@ import { MEETING_STATE_ORDER, MEETING_STATES, OFFICE, TASK_STATE_ORDER, TASK_STA
 import { addDays, sod, WD } from "@/lib/crm/dates";
 import { DEFAULT_TEMPLATES, FIELDS, fillTemplate, MAX_TEMPLATES, MAX_TEXT, MAX_TITLE, MEETING_TEMPLATE, needsMeeting, unknownFields, type WaTemplate } from "@/lib/crm/messages";
 import type { Lists, Reason } from "@/lib/lists";
+import { LEAD_BASE_HINT, LEAD_BASES, MAX_EXTRA, MEETING_BASE_HINT, MEETING_BASES, type ExtraStatus } from "@/lib/crm/extraStatus";
 
 export function SettingsScreen({ lists, people, host, leadOwner }: { lists: Lists; people: { id: string; name: string }[]; host: string | null; leadOwner: string | null }) {
   const runner = useRunner();
@@ -61,6 +62,22 @@ export function SettingsScreen({ lists, people, host, leadOwner }: { lists: List
       />
       <ReasonsEditor initial={lists.reasons} onSave={(items) => runner(saveReasonsAction(items))} />
       <MessagesEditor initial={lists.messages} hostName={people.find((p) => p.id === host)?.name ?? null} onSave={(items) => runner(saveMessagesAction(items))} />
+      <div className="grid-2 set-labels">
+        <ExtraEditor
+          title="סטטוסים נוספים ללקוחות"
+          hint="סטטוס משלכם, למשל ״ממתין לאישור משכנתא״. בוחרים לכל אחד איך הוא מתנהג: האם הלקוח עדיין בטיפול, אחרי פגישה, או סגור. לפי זה הוא נספר בדוחות, בתור השיחות ובאוטומציות."
+          bases={LEAD_BASES.map((b) => [b, LEAD_BASE_HINT[b] ?? b])}
+          initial={lists.leadExtra}
+          onSave={(items) => runner(saveExtraStatusesAction("lead", items))}
+        />
+        <ExtraEditor
+          title="סטטוסים נוספים לפגישות"
+          hint="סטטוס משלכם לפגישה, למשל ״התקיימה, ממתינים לתשובה״. בוחרים לכל אחד איך הוא מתנהג: האם הפגישה התקיימה, בוטלה או עוד לא קרתה."
+          bases={MEETING_BASES.map((b) => [b, MEETING_BASE_HINT[b]])}
+          initial={lists.meetingExtra}
+          onSave={(items) => runner(saveExtraStatusesAction("meeting", items))}
+        />
+      </div>
       <div className="grid-2 set-labels">
         <LabelsEditor title="שמות הסטטוסים של פגישות" order={MEETING_STATE_ORDER} defaults={MEETING_STATES} initial={lists.meeting} onSave={(m) => runner(saveLabelsAction("meeting", m))} />
         <LabelsEditor title="שמות הסטטוסים של משימות" order={TASK_STATE_ORDER} defaults={TASK_STATES} initial={lists.task} onSave={(m) => runner(saveLabelsAction("task", m))} />
@@ -243,6 +260,87 @@ function LabelsEditor<K extends string>({
         onSave={async () => {
           setBusy(true);
           await onSave(names);
+          setBusy(false);
+        }}
+      />
+    </div>
+  );
+}
+
+/** Statuses a manager adds: a name, and the built-in status it behaves like. */
+function ExtraEditor({ title, hint, bases, initial, onSave }: { title: string; hint: string; bases: [string, string][]; initial: ExtraStatus[]; onSave: (items: ExtraStatus[]) => Promise<{ ok: boolean }> }) {
+  const [items, setItems] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("");
+  const [base, setBase] = useState(bases[0][0]);
+  const dirty = JSON.stringify(items) !== JSON.stringify(initial);
+  const set = (i: number, patch: Partial<ExtraStatus>) => setItems(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  return (
+    <div className="panel">
+      <h2>{title}</h2>
+      <p className="muted">{hint}</p>
+      {items.length ? (
+        <ul className="set-list">
+          {items.map((it, i) => (
+            <li key={it.id || "new" + i}>
+              <input className="set-xname" value={it.name} maxLength={30} aria-label="שם הסטטוס" onChange={(e) => set(i, { name: e.target.value })} />
+              <label className="sel">
+                <span className="sr">מתנהג כמו</span>
+                <select value={it.base} onChange={(e) => set(i, { base: e.target.value })}>
+                  {bases.map(([b, l]) => (
+                    <option key={b} value={b}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Order i={i} n={items.length} label={it.name} onMove={(by) => setItems(move(items, i, by))} />
+              <button type="button" className="ib" aria-label={`הסרת ${it.name}`} onClick={() => setItems(items.filter((_, j) => j !== i))}>
+                <Icon name="x" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">עוד אין סטטוסים נוספים.</p>
+      )}
+      {items.length < MAX_EXTRA && (
+        <form
+          className="set-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = name.replace(/\s+/g, " ").trim();
+            if (!n || items.some((x) => x.name === n)) return;
+            setItems([...items, { id: "", name: n, base }]);
+            setName("");
+          }}
+        >
+          <input value={name} maxLength={30} placeholder="שם הסטטוס החדש" aria-label="שם הסטטוס החדש" onChange={(e) => setName(e.target.value)} />
+          <label className="sel">
+            <span className="sr">מתנהג כמו</span>
+            <select value={base} onChange={(e) => setBase(e.target.value)}>
+              {bases.map(([b, l]) => (
+                <option key={b} value={b}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" className="btn ghost" disabled={!name.trim()}>
+            הוספה
+          </button>
+        </form>
+      )}
+      <p className="muted" style={{ marginTop: 8 }}>
+        סטטוס שמוחקים: מי שסומן בו חוזר להראות את הסטטוס הרגיל שהוא מתנהג כמוהו.
+      </p>
+      <Save
+        dirty={dirty}
+        busy={busy}
+        onReset={() => setItems(initial)}
+        onSave={async () => {
+          setBusy(true);
+          await onSave(items);
           setBusy(false);
         }}
       />

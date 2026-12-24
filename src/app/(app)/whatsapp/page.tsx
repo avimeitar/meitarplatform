@@ -12,6 +12,8 @@ import { chatFor, windowEnds, windowOpen } from "@/lib/whatsapp/chat";
 import { fD, fT } from "@/lib/crm/dates";
 import { fieldsOf, leadValues, parseButtons } from "@/lib/whatsapp/templates";
 import { Composer, LiveRefresh, MsgScroller, type ComposerTemplate } from "./Chat";
+import { AddLeadButton, DeleteChatButton } from "./AddLeadButton";
+import { unknownMode } from "@/lib/whatsapp/unassigned";
 import { NewBroadcastButton } from "./NewBroadcastButton";
 import { WaHead } from "./WaHead";
 import { dayTitle, initials, listTime, sameDay, tone, Ticks } from "./ui";
@@ -33,30 +35,39 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
     const lead = await prisma.lead.findFirst({ where: { id: sp.lead, ...(can(u, "leads.view_all") ? {} : { ownerId: u.id }) }, select: { id: true, phone: true } });
     if (lead) redirect(`/whatsapp?c=${(await chatFor(lead.phone, lead.id)).id}`);
   }
-  const f = sp.f === "unread" || sp.f === "mine" ? sp.f : "";
+  const unassigned = can(u, "whatsapp.unassigned");
+  const f = sp.f === "unread" || sp.f === "mine" || (sp.f === "none" && unassigned) ? sp.f : "";
   const q = (sp.q ?? "").trim().slice(0, 60);
   const now = new Date();
 
-  // only the conversations of the clients this person sees
+  // only the conversations this person sees. "הכול" is the clients'; numbers that aren't clients are under "לא משויכים"
+  // (and under "לא נקראו" while they wait), for those who may see them
   const where: Prisma.WaChatWhereInput[] = [{ listed: true }, chatScope(u)];
+  if (f === "") where.push({ leadId: { not: null } });
   if (f === "unread") where.push({ unread: { gt: 0 } });
   if (f === "mine") where.push({ lead: { ownerId: u.id } });
+  if (f === "none") where.push({ leadId: null });
   if (q) {
     const digits = q.replace(/\D/g, "").replace(/^0/, "");
     where.push({ OR: [{ lead: { name: { contains: q, mode: "insensitive" } } }, { profileName: { contains: q, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : [])] });
   }
-  const [chats, unreadCount] = await Promise.all([
+  const [chats, unreadCount, noneCount, noneTotal, mode] = await Promise.all([
     prisma.waChat.findMany({
       where: { AND: where },
       orderBy: { lastAt: "desc" },
       take: 80,
       include: {
-        lead: { select: { id: true, name: true, status: true, source: true, createdAt: true, optOutAt: true } },
+        lead: { select: { id: true, name: true, status: true, subStatus: true, source: true, createdAt: true, optOutAt: true } },
         messages: { orderBy: { createdAt: "desc" }, take: 1, select: { direction: true, status: true } },
       },
     }),
     prisma.waChat.count({ where: { AND: [{ listed: true, unread: { gt: 0 } }, chatScope(u)] } }),
+    unassigned ? prisma.waChat.count({ where: { listed: true, unread: { gt: 0 }, leadId: null } }) : 0,
+    unassigned ? prisma.waChat.count({ where: { listed: true, leadId: null } }) : 0,
+    unknownMode(),
   ]);
+  // the tab shows while there are such conversations, or while the settings keep them
+  const noneTab = unassigned && (mode === "keep" || noneTotal > 0 || f === "none");
 
   const chat = sp.c
     ? await prisma.waChat.findFirst({
@@ -101,6 +112,11 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
               <Link className={f === "mine" ? "on" : ""} href={keep({ f: "mine" })}>
                 הלקוחות שלי
               </Link>
+              {noneTab && (
+                <Link className={f === "none" ? "on" : ""} href={keep({ f: "none" })} title="שיחות ממספרים שאינם לקוחות">
+                  לא משויכים {noneCount > 0 && <span className="wa-un">{noneCount}</span>}
+                </Link>
+              )}
             </div>
           </div>
           <ul className="wa-convs">
@@ -115,6 +131,7 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
                     <span className="wa-who">
                       <b>{name}</b>
                       {fresh && <span className="wa-new">ליד חדש</span>}
+                      {!c.lead && f !== "none" && <span className="wa-unlinked">לא משויך</span>}
                       <time suppressHydrationWarning>{listTime(c.lastAt, now)}</time>
                     </span>
                     <span className="wa-last">
@@ -127,7 +144,19 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
                 </li>
               );
             })}
-            {!chats.length && <li className="wa-empty muted">{q ? "לא נמצאו שיחות בחיפוש הזה." : f === "unread" ? "אין הודעות שלא נקראו." : "עוד אין שיחות. כשלקוח יכתוב למספר העסקי, השיחה תופיע כאן."}</li>}
+            {!chats.length && (
+              <li className="wa-empty muted">
+                {q
+                  ? "לא נמצאו שיחות בחיפוש הזה."
+                  : f === "unread"
+                    ? "אין הודעות שלא נקראו."
+                    : f === "none"
+                      ? mode === "keep"
+                        ? "אין שיחות ממספרים שאינם לקוחות. הודעה ממספר שלא קיים במערכת תחכה כאן עד שמישהו יוסיף אותה כליד."
+                        : "אין שיחות ממספרים שאינם לקוחות. הודעות ממספרים כאלה לא נשמרות במערכת, ונשארות רק בוואטסאפ בטלפון."
+                      : "עוד אין שיחות. כשלקוח יכתוב למספר העסקי, השיחה תופיע כאן."}
+              </li>
+            )}
           </ul>
         </div>
         <div className="wa-chat">{chat ? <ChatView chat={chat} u={u} now={now} back={keep({ c: null })} /> : <div className="wa-pick muted">בחרו שיחה מהרשימה</div>}</div>
@@ -147,11 +176,13 @@ async function ChatView({ chat, u, now, back }: { chat: ChatFull; u: Awaited<Ret
   const msgs = [...chat.messages].reverse();
   const byIds = [...new Set(msgs.map((m) => m.userId).filter(Boolean))] as string[];
   const bcIds = [...new Set(msgs.map((m) => m.broadcastId).filter(Boolean))] as string[];
-  const [people, broadcasts, templates, meeting] = await Promise.all([
+  const [people, broadcasts, templates, meeting, sameNumber] = await Promise.all([
     byIds.length ? prisma.user.findMany({ where: { id: { in: byIds } }, select: { id: true, name: true } }) : [],
     bcIds.length ? prisma.broadcast.findMany({ where: { id: { in: bcIds } }, select: { id: true, name: true } }) : [],
     prisma.waTemplate.findMany({ where: { status: "APPROVED" }, orderBy: [{ category: "desc" }, { title: "asc" }] }),
     lead ? prisma.meeting.findFirst({ where: { leadId: lead.id, status: "set", startAt: { gte: now } }, orderBy: { startAt: "asc" }, include: { host: { select: { name: true } } } }) : null,
+    // the number became a client some other way (from Facebook, say) since the conversation began
+    lead ? null : prisma.lead.findUnique({ where: { phone: chat.phone }, select: { name: true } }),
   ]);
   const who = new Map(people.map((p) => [p.id, p.name]));
   const bcName = new Map(broadcasts.map((b) => [b.id, b.name]));
@@ -184,16 +215,22 @@ async function ChatView({ chat, u, now, back }: { chat: ChatFull; u: Awaited<Ret
             <span className="ltr">{formatPhone(chat.phone)}</span>
             {lead?.project && <span className="hide-m">{lead.project.name}</span>}
             {lead && <span className="hide-m">מנהל לקוח: {lead.owner?.name ?? "לא שויך"}</span>}
-            {lead && <StatusPill status={lead.status} />}
+            {lead && <StatusPill status={lead.status} sub={lead.subStatus} />}
             {lead?.optOutAt && <span className="tag bad">הסרה מדיוורים</span>}
+            {!lead && <span className="wa-unlinked">לא משויך: המספר אינו לקוח</span>}
           </small>
         </div>
-        {lead && (
+        {lead ? (
           <div className="wa-head-end">
             <Link className="btn sm" href={`/leads/${lead.id}`}>
               <Icon name="users" />
               לכרטיס הלקוח
             </Link>
+          </div>
+        ) : (
+          <div className="wa-head-end">
+            {can(u, "whatsapp.add_lead") && <AddLeadButton chatId={chat.id} existing={sameNumber?.name ?? null} />}
+            <DeleteChatButton chatId={chat.id} />
           </div>
         )}
       </div>
@@ -248,6 +285,8 @@ async function ChatView({ chat, u, now, back }: { chat: ChatFull; u: Awaited<Ret
                         </>
                       ) : m.userId ? (
                         who.get(m.userId) ?? ""
+                      ) : m.via === "app" ? (
+                        "נשלח מאפליקציית וואטסאפ בטלפון"
                       ) : (
                         "נשלח אוטומטית"
                       )}

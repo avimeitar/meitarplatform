@@ -44,6 +44,8 @@
 .wa-conv.unread .wa-who time{color:var(--wa);font-weight:600}
 .wa-un{flex:none;display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--wa);color:#fff;font-family:var(--num);font-size:12px;font-weight:600}
 .wa-new{flex:none;height:20px;padding:0 7px;border-radius:6px;background:var(--blue-50);color:var(--blue-ink);font-size:12px;font-weight:600;line-height:20px}
+/* a conversation with a number that isn't a client ("לא משויכים") */
+.wa-unlinked{flex:none;height:20px;padding:0 7px;border-radius:6px;background:#EDF1F7;color:var(--ink-2);font-size:12px;font-weight:600;line-height:20px;white-space:nowrap}
 
 .wa-chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:#F6F7FA}
 .wa-chat-head{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
@@ -316,6 +318,8 @@
   .wa-back{display:inline-grid}
   .wa-chat-head{gap:8px;padding:8px 10px}
   .wa-chat-head .wa-head-end .btn{display:none}
+  /* adding a number as a lead and deleting a private conversation stay within reach on a phone */
+  .wa-chat-head .wa-head-end .btn.keep-m,.wa-chat-head .wa-head-end .wa-del-ask .btn{display:inline-flex}
   .wa-chat-head .wa-peer small .hide-m{display:none}
   .wa-msgs{padding:12px}
   .wa-msg{max-width:88%}
@@ -410,3 +414,6 @@ fieldset.bc-fs{min-width:0;margin:0;padding:0;border:0}
 @media (max-width:760px){.bc-menu-pop{inset-inline-end:auto;inset-inline-start:0;width:min(300px,calc(100vw - 32px))}}
 .wa-page .btn:disabled{opacity:.5;cursor:not-allowed}
 .wa-page .btn:disabled:hover{filter:none}
+/* deleting a conversation with a number that isn't a client: asked once more, under the header */
+.wa-chat-head{position:relative}
+.wa-del-ask{position:absolute;top:calc(100% + 4px);inset-inline-end:12px;z-index:5;display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:calc(100% - 24px);padding:8px 12px;border:1px solid #F3C1BD;border-radius:10px;background:#FEF3F2;font-size:var(--fs-1);color:var(--ink);box-shadow:0 6px 20px rgba(16,24,40,.12)}

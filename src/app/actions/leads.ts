@@ -4,13 +4,15 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { run, type ActionResult } from "@/lib/action";
 import { audit } from "@/lib/audit";
-import { isLeadStatus, isMeetingState, isMeetingStatus, isTaskState, meetingClient, OFFICE } from "@/lib/crm/constants";
+import { isLeadStatus, isMeetingState, isMeetingStatus, isTaskState, meetingClient, OFFICE, type LeadStatus, type MeetingStatus } from "@/lib/crm/constants";
+import { extraId } from "@/lib/crm/extraStatus";
 import { getLists } from "@/lib/lists";
 import { LATER, laterDate, laterLabel, type LaterKey } from "@/lib/crm/dates";
 import * as crm from "@/lib/crm/service";
 import { prisma } from "@/lib/db";
-import { normalizePhone } from "@/lib/phone";
+import { formatPhone, normalizePhone } from "@/lib/phone";
 import { leadScope } from "@/lib/crm/views";
+import { stopFlow } from "@/lib/flows";
 import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
 import { defaultMeetingHost } from "@/lib/settings";
 import { withUndo } from "@/lib/undo";
@@ -187,10 +189,14 @@ export async function meetingStatusAction(meetingId: string, status: string): Pr
 export async function meetingStateAction(meetingId: string, state: string): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("leads.edit");
-    if (!isMeetingState(state)) throw new ActionError("סטטוס לא מוכר");
+    const xid = extraId(String(state ?? ""));
+    const extra = xid ? (await getLists()).meetingExtra.find((x) => x.id === xid) : null;
+    if (xid && !extra) throw new ActionError("הסטטוס הזה כבר לא קיים. כדאי לרענן את הדף");
+    if (!extra && !isMeetingState(state)) throw new ActionError("סטטוס לא מוכר");
     const m = await meetingFor(u, meetingId);
     const { result, undoId } = await withUndo(u.id, "עדכון סטטוס פגישה", async (tx, rec) => {
-      if (state !== "set" && state !== "confirmed") return crm.setMeetingStatus(tx, rec, m.id, state, by(u));
+      if (extra) return crm.setMeetingStatus(tx, rec, m.id, extra.base as MeetingStatus, by(u), extra);
+      if (state !== "set" && state !== "confirmed") return crm.setMeetingStatus(tx, rec, m.id, state as MeetingStatus, by(u));
       const moved = await crm.setMeetingStatus(tx, rec, m.id, "set", by(u));
       await crm.confirmMeeting(tx, rec, m.id, by(u), state === "confirmed");
       return moved || `הפגישה סומנה ״${(await getLists()).meeting[state]}״`;
@@ -201,9 +207,10 @@ export async function meetingStateAction(meetingId: string, state: string): Prom
 }
 
 const meetingEdit = z.object({
-  note: z.string().max(2000, "התיאור ארוך מדי. אפשר עד 2000 תווים").optional(),
+  note: z.string().max(8000, "התיאור ארוך מדי. אפשר עד 8000 תווים").optional(),
   projectId: z.string().nullable().optional(),
   hostId: z.string().nullable().optional(),
+  carNumber: z.string().max(20, "מספר רכב ארוך מדי").optional(),
 });
 
 /** The meeting card's own details: its description, project, and who meets the client (the client moves to them). */
@@ -212,7 +219,12 @@ export async function updateMeetingAction(meetingId: string, input: z.input<type
     const u = await requireActionUser("leads.edit");
     const m = await meetingFor(u, meetingId);
     const d = meetingEdit.parse(input);
-    const data: { note?: string | null; projectId?: string | null; hostId?: string } = {};
+    const data: { note?: string | null; projectId?: string | null; hostId?: string; carNumber?: string | null } = {};
+    if (d.carNumber !== undefined) {
+      const car = d.carNumber.replace(/\s+/g, " ").trim();
+      if (car && !/^[0-9A-Za-z\u0590-\u05FF -]{2,20}$/.test(car)) throw new ActionError("מספר רכב: ספרות, אותיות ומקפים בלבד", "carNumber");
+      if ((car || null) !== (m.carNumber ?? null)) data.carNumber = car || null;
+    }
     if (d.note !== undefined && d.note.trim() !== (m.note ?? "")) data.note = d.note.trim() || null;
     if (d.projectId !== undefined && (d.projectId || null) !== m.projectId) {
       if (d.projectId && !(await prisma.project.findUnique({ where: { id: d.projectId }, select: { id: true } }))) throw new ActionError("הפרויקט לא נמצא", "projectId");
@@ -231,7 +243,7 @@ export async function updateMeetingAction(meetingId: string, input: z.input<type
       if (data.hostId && m.leadId) await crm.assignLead(tx, rec, m.leadId, data.hostId, by(u));
     });
     refresh();
-    return { message: data.hostId ? (m.leadId ? "נשמר. הפגישה והלקוח עברו למי שנבחר" : "נשמר. הפגישה עברה למי שנבחר") : "הפרטים נשמרו", undoId };
+    return { message: data.hostId ? (m.leadId ? "נשמר. הפגישה והלקוח עברו למי שנבחר" : "נשמר. הפגישה עברה למי שנבחר") : data.carNumber !== undefined ? (data.carNumber ? "מספר הרכב נשמר" : "מספר הרכב נמחק") : "הפרטים נשמרו", undoId };
   });
 }
 
@@ -240,8 +252,21 @@ export async function updateMeetingAction(meetingId: string, input: z.input<type
 export async function setLeadStatusAction(leadId: string, status: string, reason?: string): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("leads.edit");
-    if (!isLeadStatus(status)) throw new ActionError("סטטוס לא מוכר");
+    const xid = extraId(String(status ?? ""));
+    const extra = xid ? (await getLists()).leadExtra.find((x) => x.id === xid) : null;
+    if (xid && !extra) throw new ActionError("הסטטוס הזה כבר לא קיים. כדאי לרענן את הדף");
     const lead = await leadFor(u, leadId);
+    if (extra) {
+      const base = extra.base as LeadStatus;
+      const { result, undoId } = await withUndo(u.id, `סימון ״${extra.name}״`, async (tx, rec) => {
+        if (base === "lost") return crm.logLost(tx, rec, lead.id, by(u), extra.name, false, extra);
+        await crm.setLeadStatus(tx, rec, lead.id, base, u.id, { sub: extra });
+        return base === "won" ? `מזל טוב! נרשמה עסקה עם ${lead.name}` : `הסטטוס עודכן ל״${extra.name}״`;
+      });
+      refresh();
+      return { message: result, undoId };
+    }
+    if (!isLeadStatus(status)) throw new ActionError("סטטוס לא מוכר");
     if (status === "noans") {
       const { result, undoId } = await withUndo(u.id, "תיעוד שיחה בלי מענה", (tx, rec) => crm.logNoAnswer(tx, rec, lead.id, by(u), { park: true }));
       refresh();
@@ -279,6 +304,7 @@ export async function assignLeadAction(leadId: string, ownerId: string | null): 
 
 const updateSchema = z.object({
   name: z.string().trim().min(2, "השם קצר מדי").max(120).optional(),
+  phone: z.string().trim().max(30).optional(),
   email: z.string().trim().max(200).optional(),
   projectId: z.string().optional(),
   source: z.string().trim().max(60).optional(),
@@ -291,7 +317,17 @@ export async function updateLeadAction(leadId: string, patch: z.input<typeof upd
     const lead = await leadFor(u, leadId);
     const p = updateSchema.parse(patch);
     const data: Record<string, unknown> = {};
-    if (p.name !== undefined) data.name = p.name;
+    if (p.name !== undefined) data.name = p.name.replace(/\s+/g, " ");
+    // a new number: valid, and not someone else's (the phone is how the same client is recognised when they come in again)
+    if (p.phone !== undefined) {
+      const phone = normalizePhone(p.phone);
+      if (!phone) throw new ActionError("מספר הטלפון לא נראה תקין", "phone");
+      if (phone !== lead.phone) {
+        const other = await prisma.lead.findUnique({ where: { phone }, select: { name: true } });
+        if (other) throw new ActionError(`המספר הזה כבר שייך ללקוח אחר במערכת: ${other.name}`, "phone");
+        data.phone = phone;
+      }
+    }
     if (p.email !== undefined) {
       if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) throw new ActionError("האימייל לא נראה תקין", "email");
       data.email = p.email || null;
@@ -305,9 +341,15 @@ export async function updateLeadAction(leadId: string, patch: z.input<typeof upd
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(p.nextAt);
       data.nextAt = m ? new Date(+m[1], +m[2] - 1, +m[3], 10, 0) : null;
     }
+    if (!Object.keys(data).length) return { message: "לא היה מה לשנות" };
     const { undoId } = await withUndo(u.id, "עדכון פרטי לקוח", async (tx, rec) => {
       await rec.before("lead", lead.id, Object.keys(data));
       await tx.lead.update({ where: { id: lead.id }, data });
+      // the card's history says who changed the name or the number, and from what
+      const said: string[] = [];
+      if (data.name && data.name !== lead.name) said.push(`השם שונה מ״${lead.name}״ ל״${data.name}״`);
+      if (data.phone) said.push(`הטלפון שונה מ-${formatPhone(lead.phone)} ל-${formatPhone(data.phone as string)}`);
+      if (said.length) await crm.addActivity(tx, rec, lead.id, { kind: "status", text: said.join(". "), userId: u.id });
     });
     refresh();
     return { message: "הפרטים נשמרו", undoId };
@@ -342,6 +384,18 @@ export async function logWhatsAppAction(leadId: string, text: string, file?: str
   });
 }
 
+/** Stops the automatic WhatsApp messages to a client who didn't answer, from the card. */
+export async function stopFlowAction(leadId: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("leads.edit");
+    const lead = await leadFor(u, leadId);
+    if (!(await stopFlow(lead.id, "manual", { byId: u.id }))) throw new ActionError("אין הודעות אוטומטיות פעילות ללקוח הזה");
+    await prisma.activity.create({ data: { leadId: lead.id, kind: "status", text: "ההודעות האוטומטיות בוואטסאפ נעצרו", userId: u.id } });
+    refresh();
+    return { message: "ההודעות האוטומטיות ללקוח נעצרו" };
+  });
+}
+
 export async function deleteLeadAction(leadId: string): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("leads.delete");
@@ -361,8 +415,10 @@ export async function deleteLeadAction(leadId: string): Promise<ActionResult> {
 
 const taskSchema = z.object({
   title: z.string().trim().min(2, "צריך לכתוב מה לעשות").max(300),
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "צריך לבחור יום"),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "צריך לבחור יום").optional(),
   time: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
+  // "בעוד חצי שעה", "בעוד 45 דקות": counted from now on the server, up to two weeks ahead
+  inMinutes: z.number().int().min(1, "צריך לבחור מתי").max(14 * 24 * 60, "אפשר עד שבועיים קדימה").optional(),
   userId: z.string().optional(),
   leadId: z.string().optional(),
 });
@@ -379,9 +435,14 @@ export async function addTaskAction(input: z.input<typeof taskSchema>): Promise<
       assignee = t.id;
     }
     if (p.leadId) await leadFor(u, p.leadId);
-    const [y, mo, d] = p.day.split("-").map(Number);
-    const [hh, mm] = (p.time ?? "10:00").split(":").map(Number);
-    const dueAt = new Date(y, mo - 1, d, hh, mm);
+    let dueAt: Date;
+    if (p.inMinutes) dueAt = new Date(Date.now() + p.inMinutes * 60_000);
+    else {
+      if (!p.day) throw new ActionError("צריך לבחור מתי");
+      const [y, mo, d] = p.day.split("-").map(Number);
+      const [hh, mm] = (p.time ?? "10:00").split(":").map(Number);
+      dueAt = new Date(y, mo - 1, d, hh, mm);
+    }
     const { undoId } = await withUndo(u.id, "הוספת משימה", (tx, rec) => crm.addTask(tx, rec, { leadId: p.leadId || null, userId: assignee, title: p.title, dueAt, createdById: u.id }));
     refresh();
     const name = assignee === u.id ? null : (await prisma.user.findUnique({ where: { id: assignee }, select: { name: true } }))?.name;

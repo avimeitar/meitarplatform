@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { VersionWatch } from "@/components/VersionWatch";
 import { IBM_Plex_Sans_Hebrew, Poppins } from "next/font/google";
 import { IconSprite } from "@/components/Icon";
 import "./globals.css";
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <IconSprite />
         {children}
+        <VersionWatch />
       </body>
     </html>
   );

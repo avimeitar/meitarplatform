@@ -15,7 +15,7 @@ export type MeetingsContext = {
   options: Options;
 };
 
-export const include = { lead: { select: { id: true, name: true, phone: true, ownerId: true } }, project: { select: { name: true } }, setBy: { select: { name: true } }, host: { select: { name: true } } } as const;
+export const include = { lead: { select: { id: true, name: true, phone: true, ownerId: true } }, project: { select: { name: true } }, setBy: { select: { id: true, name: true } }, host: { select: { id: true, name: true } } } as const;
 
 /** One person's meetings: the ones they booked and the ones they hold. */
 export const filterWhere = (f: Filters): Prisma.MeetingWhereInput[] => [f.person ? { OR: [{ setById: f.person }, { hostId: f.person }] } : {}, f.project ? { projectId: f.project } : {}];

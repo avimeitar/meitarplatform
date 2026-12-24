@@ -1082,6 +1082,33 @@ dl.kv.fix-summary{margin:0}
 .cev.m-noshow,.mev.m-noshow{background:#FDECEF;border-color:var(--red);color:#5C0F20}
 .cev.m-resched,.mev.m-resched{background:#FFF4DB;border-color:var(--amber);color:#4A3000}
 a.cev,a.mev{text-decoration:none}
+/* by person: the fill is whoever meets the client, the stripe whoever booked it; the status is a mark */
+.cev.pc,.mev.pc{background:var(--pc-bg);border-color:var(--pc-bd);border-inline-start-width:5px;color:var(--pc-ink)}
+.cev.pc.m-set.ok{background:var(--pc-bg)}
+.cev.pc:is(.m-held,.m-noshow),.mev.pc:is(.m-held,.m-noshow){opacity:.62}
+.cev.pc.m-cancel,.mev.pc.m-cancel{opacity:.45;text-decoration:line-through}
+.cev.pc.stale{outline:2px dashed var(--amber);outline-offset:-2px}
+.cal-legend{display:flex;flex-wrap:wrap;gap:6px 8px;margin:0 0 10px;padding:0;list-style:none}
+.cal-legend li{display:flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border:1px solid var(--line-soft);border-radius:999px;background:var(--pc-bg,var(--surface));color:var(--pc-ink,var(--ink-2));font-size:var(--fs-1)}
+.cal-legend i{width:10px;height:10px;border-radius:50%;background:var(--pc-bd,#8E99AB)}
+.cal-legend b{font-weight:600}
+.cal-legend small{opacity:.8;font-family:var(--num)}
+.cal-legend li.cal-legend-how{border:0;background:none;color:var(--ink-3)}
+/* today and tomorrow: has the client confirmed coming? a green tag and a solid frame, or a red tag and a striped, dashed one */
+.cev .cf-tag,.mev .cf-tag{display:inline-flex;align-items:center;gap:3px;margin-inline-end:4px;vertical-align:-3px;padding:0 6px;border-radius:999px;font-size:11px;font-style:normal;font-weight:700;line-height:17px;white-space:nowrap}
+.mev .cf-tag{padding:0 3px;margin-inline-end:3px;vertical-align:-2px}
+.cf-tag svg{width:12px;height:12px;flex:none}
+.cev .cf-tag:not(:has(svg + *)){padding:0 3px}
+.cf-tag.yes{background:#15803D;color:#fff}
+.cf-tag.no{background:#DC2626;color:#fff}
+.cev.cf-yes,.mev.cf-yes{box-shadow:inset 0 0 0 2px #15803D}
+.cev.cf-no,.mev.cf-no{box-shadow:inset 0 0 0 2px #DC2626;background-image:repeating-linear-gradient(135deg,rgba(220,38,38,.10) 0 6px,transparent 6px 12px)}
+.cal-confirm{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.cal-confirm a{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font-size:var(--fs-1);text-decoration:none}
+.cal-confirm a:hover{border-color:var(--blue)}
+.cal-confirm b{font-weight:700}
+.cal-confirm .y{color:#15803D;font-weight:700}
+.cal-confirm .n{color:#DC2626;font-weight:700}
 .mviews .view:not(.on){border-color:transparent}
 @media (max-width:760px){
   .mstates{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1363,3 +1390,66 @@ a.cev,a.mev{text-decoration:none}
 .cc-add{margin-top:12px}
 .cc-add-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:12px}
 .cc-add-form .fld{margin:0}
+/* when a task is due: quick choices, minutes or hours typed by hand, or a day and a time */
+.due{display:flex;flex-direction:column;gap:8px;margin:0 0 10px;padding:0;border:0;min-width:0}
+.due legend{padding:0;margin-bottom:6px;font-size:var(--fs-1);font-weight:500;color:var(--ink-2)}
+.due-chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}
+.due-chip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-height:48px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);text-align:start;cursor:pointer}
+.due-chip span{font-size:var(--fs-1);font-weight:600;line-height:1.3}
+.due-chip small{font-family:var(--num);font-size:12px;color:var(--ink-3);line-height:1.3}
+.due-chip:hover{border-color:var(--blue)}
+.due-chip.on{border-color:var(--blue);background:var(--blue-50);box-shadow:inset 0 0 0 1px var(--blue)}
+.due-chip.on small{color:var(--blue-ink)}
+.due-more{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.due-more input{width:84px;height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;font:inherit}
+.due-more select{height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font:inherit}
+.due-more output{font-weight:600;color:var(--blue-ink)}
+/* the way into the tax refunds: it looks like what it opens */
+.nav a.nav-tax{margin-top:6px;background:linear-gradient(135deg,#123A28,#0C1F17);border:1px solid #2A5A43;color:#9FF0C8}
+.nav a.nav-tax:hover{border-color:#2FD68D;color:#fff}
+/* statuses a manager adds */
+.set-list .set-xname{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid var(--field-line);border-radius:8px;background:var(--surface);font-weight:500}
+.set-list .sel select,.set-add .sel select{height:34px;max-width:200px}
+.set-add .sel select{height:38px}
+.set-add:has(.sel){max-width:none;flex-wrap:wrap}
+.mstates-x{margin-top:8px}
+.mc-car{width:100%;max-width:200px;height:34px;padding:0 10px;border:1px solid var(--field-line);border-radius:8px;background:var(--surface);text-align:start}
+.other-day{margin-top:12px;max-width:240px}.other-day .warn{color:#B42318}
+/* a new version went up while the screen was open */
+.ver-bar{position:fixed;inset-inline:0;top:0;z-index:90;display:flex;align-items:center;justify-content:center;gap:14px;padding:10px 16px;background:#B54708;color:#fff;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+.ver-bar button{min-height:36px;padding:0 16px;border:0;border-radius:9px;background:#fff;color:#B54708;font-weight:700;cursor:pointer}
+/* the automatic messages to a client who didn't answer: on the card, and their card on the automations screen */
+.flow-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--wa-50);border:1px solid #BFE5CC;color:var(--ink);font-size:var(--fs-1)}
+.flow-strip svg{flex:none;color:var(--wa)}
+.flow-strip span{flex:1 1 260px;min-width:0}
+.auto-card.auto-flow{grid-column:1/-1}
+.auto-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.auto-steps li{min-width:0}
+/* what came from Meta lately, on the WhatsApp settings screen */
+.wa-hooklog{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.wa-hooklog li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:8px 10px;border:1px solid var(--line-soft);border-radius:10px;font-size:var(--fs-1)}
+.wa-hooklog li > span:first-child{min-width:90px}
+.wa-hooklog small{flex-basis:100%}
+/* the cards WhatsApp opened by itself, on the WhatsApp settings screen */
+.auto-leads-wrap{overflow-x:auto}
+.auto-leads td.warn-txt{color:#B54708}
+.confirm-box{margin-top:12px;padding:12px 14px;border:1px solid #F3C1BD;border-radius:10px;background:#FEF3F2;font-size:var(--fs-1)}
+.confirm-box p{margin:0}
+.confirm-box .row-end{margin-top:10px}
+/* changing the client's name, phone and email on the card */
+.edit-contact{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin:0 0 16px;padding:14px;border:1px solid var(--field-line);border-radius:12px;background:var(--surface-2,#F7F8FB)}
+.edit-contact .fld{margin:0}
+.edit-contact .fld input{width:100%}
+.edit-contact .form-error,.edit-contact .row-btns{grid-column:1/-1}
+.edit-contact .row-btns{display:flex;gap:10px}
+@media (max-width:560px){.edit-contact{grid-template-columns:1fr}}
+/* whether messages from numbers that aren't clients are saved, on the WhatsApp settings screen */
+.unknown-mode{display:flex;flex-direction:column;gap:8px;margin:4px 0 12px}
+.unknown-opt{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.unknown-opt.on{border-color:var(--blue);background:var(--blue-50)}
+.unknown-opt input{margin-top:4px}
+.unknown-opt span{display:flex;flex-direction:column;gap:2px}
+.unknown-opt small{color:var(--ink-3);font-size:var(--fs-1)}
+.unknown-mode .row-end{margin-top:4px}
+.confirm-check{display:flex;align-items:flex-start;gap:8px;margin-top:8px}
+.confirm-check input{margin-top:4px}

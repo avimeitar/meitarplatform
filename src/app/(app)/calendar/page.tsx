@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Prisma } from "@/generated/prisma/client";
 import { Icon } from "@/components/Icon";
 import { meetingClient } from "@/lib/crm/constants";
+import { colorIndex, NO_PERSON_COLOR, PERSON_COLORS } from "@/lib/crm/personColors";
 import { addDays, dayLabel, iso, MON, monthStart, sod, WD, weekStart } from "@/lib/crm/dates";
 import { prisma } from "@/lib/db";
 import { can, requirePageUser, type CurrentUser } from "@/lib/session";
@@ -69,10 +70,28 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
   const where: Prisma.MeetingWhereInput = {
     AND: [scope, who === "mine" ? mineWhere : {}, ...filterWhere(filters), showCancelled ? {} : { status: { notIn: NOT_ON_CALENDAR } }, { startAt: { gte: start, lt: end } }],
   };
-  const [rows, staleCount] = await Promise.all([
+  const byStatus = sp.color === "status";
+  const tomorrowEnd = addDays(today, 2);
+  const [rows, staleCount, joined, soon] = await Promise.all([
     prisma.meeting.findMany({ where, orderBy: { startAt: "asc" }, take: 3000, include }),
     prisma.meeting.count({ where: { AND: [scope, who === "mine" ? mineWhere : {}, { status: "set", startAt: { lt: now } }] } }),
+    prisma.user.findMany({ orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true } }),
+    // today and tomorrow, still to happen: who confirmed coming and who didn't yet
+    prisma.meeting.findMany({
+      where: { AND: [scope, who === "mine" ? mineWhere : {}, ...filterWhere(filters), { status: "set", startAt: { gte: now, lt: tomorrowEnd } }] },
+      select: { startAt: true, confirmed: true },
+    }),
   ]);
+  const tomorrow = addDays(today, 1);
+  const confirm = [
+    { label: "היום", day: today },
+    { label: "מחר", day: tomorrow },
+  ].map(({ label, day }) => {
+    const list = soon.filter((m) => iso(m.startAt) === iso(day));
+    return { label, day, yes: list.filter((m) => m.confirmed).length, no: list.filter((m) => !m.confirmed).length };
+  });
+  const colorOf = colorIndex(joined.map((x) => x.id));
+  const tone = (id: string | null | undefined) => (id ? (colorOf.get(id) ?? NO_PERSON_COLOR) : NO_PERSON_COLOR);
   const meetings: CalMeeting[] = rows.map((m) => ({
     id: m.id,
     leadId: m.leadId,
@@ -80,6 +99,7 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
     startAt: m.startAt.toISOString(),
     place: m.place,
     status: m.status,
+    sub: m.subStatus,
     confirmed: m.confirmed,
     projectName: m.project?.name ?? "",
     subject: m.subject ?? "",
@@ -90,7 +110,21 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
     note: m.note ?? "",
     canEdit: canEditMeeting(u, m),
     phoneRaw: m.lead?.phone ?? "",
+    // the colour is whoever booked it (the host is mostly the same person for every meeting)
+    tone: tone(m.setBy?.id ?? m.host?.id),
+    stripe: tone(m.setBy?.id ?? m.host?.id),
   }));
+
+  // the legend: whoever booked the meetings in this range, most first
+  const legend = new Map<string, { name: string; tone: number; booked: number }>();
+  for (const m of rows) {
+    const p = m.setBy ?? m.host;
+    if (!p) continue;
+    const e = legend.get(p.id) ?? { name: p.name, tone: tone(p.id), booked: 0 };
+    e.booked++;
+    legend.set(p.id, e);
+  }
+  const legendRows = [...legend.values()].sort((a, z) => z.booked - a.booked || a.name.localeCompare(z.name, "he"));
 
   // the days shown: a week without Saturday unless something is on it; a month as whole weeks
   let days: string[] = [];
@@ -110,7 +144,7 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
   const byPerson = mode === "day" && who === "all" && !person && new Set(meetings.map((m) => m.person)).size > 1;
 
   // links that keep the filters
-  const keep = { who, ...(person ? { person } : {}), ...(filters.project ? { project: filters.project } : {}), ...(showCancelled ? { cancelled: "1" } : {}) };
+  const keep = { who, ...(byStatus ? { color: "status" } : {}), ...(person ? { person } : {}), ...(filters.project ? { project: filters.project } : {}), ...(showCancelled ? { cancelled: "1" } : {}) };
   const href = (extra: Record<string, string>) => `/calendar?${new URLSearchParams({ ...keep, mode, date: iso(anchor), ...extra })}`;
   const dayHref = Object.fromEntries(days.map((k) => [k, href({ mode: "day", date: k })]));
   const step = (n: number) => {
@@ -170,6 +204,14 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
             </Link>
           </div>
         )}
+        <div className="seg" role="group" aria-label="צבע לפי">
+          <Link className={byStatus ? "" : "on"} href={`/calendar?${new URLSearchParams({ ...keep, mode, date: iso(anchor), color: "person" })}`}>
+            צבע לפי מי שקבע
+          </Link>
+          <Link className={byStatus ? "on" : ""} href={`/calendar?${new URLSearchParams({ ...keep, mode, date: iso(anchor), color: "status" })}`}>
+            לפי סטטוס
+          </Link>
+        </div>
         <CalendarFilters view="cal" people={options.people} projects={options.projects} person={person} project={filters.project} cancelled={showCancelled} />
       </div>
       {staleCount > 0 && (
@@ -178,7 +220,36 @@ async function CalendarView({ u, sp, ctx, now }: { u: CurrentUser; sp: Params; c
           {staleCount === 1 ? "פגישה אחת שעברה מחכה לסימון מה קרה" : `${staleCount} פגישות שעברו מחכות לסימון מה קרה`}
         </Link>
       )}
+      {confirm.some((c) => c.yes + c.no > 0) && (
+        <div className="cal-confirm" aria-label="אישורי הגעה">
+          {confirm
+            .filter((c) => c.yes + c.no > 0)
+            .map((c) => (
+              <Link key={c.label} href={href({ mode: "day", date: iso(c.day) })}>
+                <b>{c.label}:</b>
+                <span className="y">{c.yes} אישרו הגעה</span>
+                <span className="n">{c.no} עוד לא אישרו</span>
+              </Link>
+            ))}
+        </div>
+      )}
+      {!byStatus && legendRows.length > 0 && (
+        <ul className="cal-legend" aria-label="מי בצבע מה">
+          {legendRows.map((p) => {
+            const c = PERSON_COLORS[p.tone];
+            return (
+              <li key={p.name} style={c ? ({ ["--pc-bg" as string]: c.bg, ["--pc-bd" as string]: c.bd, ["--pc-ink" as string]: c.ink }) : undefined}>
+                <i aria-hidden="true" />
+                <b>{p.name}</b>
+                <small>{p.booked === 1 ? "פגישה אחת" : `${p.booked} פגישות`}</small>
+              </li>
+            );
+          })}
+          <li className="cal-legend-how">הצבע: מי שקבע את הפגישה. היום ומחר: מסגרת ירוקה = אישר/ה הגעה, אדומה ומפוספסת = עוד לא.</li>
+        </ul>
+      )}
       <MeetingsCalendar
+        byColor={!byStatus}
         mode={mode}
         days={days}
         month={mode === "month" ? iso(anchor).slice(0, 7) : undefined}

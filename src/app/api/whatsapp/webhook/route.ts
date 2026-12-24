@@ -5,7 +5,7 @@
 import { prisma } from "@/lib/db";
 import { signatureOk } from "@/lib/meta";
 import { waConfig, waVerifyToken } from "@/lib/whatsapp/config";
-import { HOOK_KEY, takeDelivery } from "@/lib/whatsapp/inbound";
+import { HOOK_KEY, logDelivery, newNote, noteBadSignature, takeDelivery } from "@/lib/whatsapp/inbound";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +23,11 @@ export async function POST(req: Request) {
   // the pretend number takes unsigned deliveries, to try things by hand; a real one needs the app's secret
   if (!cfg.fake) {
     if (!cfg.appSecret) return new Response("No app secret", { status: 503 });
-    if (!signatureOk(raw, req.headers.get("x-hub-signature-256"), cfg.appSecret)) return new Response("Bad signature", { status: 401 });
+    if (!signatureOk(raw, req.headers.get("x-hub-signature-256"), cfg.appSecret)) {
+      // counted for the settings screen: a wrong app secret drops every delivery, and nothing else would show it
+      await noteBadSignature().catch(() => {});
+      return new Response("Bad signature", { status: 401 });
+    }
   }
   let body: unknown;
   try {
@@ -31,7 +35,13 @@ export async function POST(req: Request) {
   } catch {
     return new Response("Bad JSON", { status: 400 });
   }
-  const failed = await takeDelivery(body);
+  const note = newNote();
+  const failed = await takeDelivery(body, note);
+  // in short, for the log and the settings screen: what came, never what the clients wrote
+  console.log(
+    `[whatsapp] delivery ${note.fields.join(",") || "-"}: ${note.messages} from clients, ${note.statuses} statuses, ${note.echoes} from the app${note.skipped.length ? `, ${note.skipped.length} left out` : ""}${failed ? `, ${failed} failed` : ""}`,
+  );
+  await logDelivery(note).catch((e) => console.error("[whatsapp] delivery log failed", e));
   await prisma.setting
     .upsert({ where: { key: HOOK_KEY }, create: { key: HOOK_KEY, value: new Date().toISOString() }, update: { value: new Date().toISOString() } })
     .catch(() => {});

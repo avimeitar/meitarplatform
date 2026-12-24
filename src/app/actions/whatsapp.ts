@@ -7,7 +7,8 @@ import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { chatScope, leadScope } from "@/lib/crm/views";
 import { formatPhone, normalizePhone, waDigits } from "@/lib/phone";
-import { ActionError, can, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
+import { getAutoConfig, setAuto } from "@/lib/automations";
+import { ActionError, can, isManagement, requestIp, requireActionUser, type CurrentUser } from "@/lib/session";
 import { apiSendTemplate, apiSubscribeApp, WaApiError } from "@/lib/whatsapp/api";
 import {
   CANCEL_MS,
@@ -26,11 +27,15 @@ import {
   type PlanView,
 } from "@/lib/whatsapp/broadcast";
 import { chatFor, markChatRead, requireConfig, sendChatTemplate, sendChatText } from "@/lib/whatsapp/chat";
-import { waConfig } from "@/lib/whatsapp/config";
+import { sameHook, waConfig, waWebhookUrl } from "@/lib/whatsapp/config";
 import { waErrorInfo } from "@/lib/whatsapp/errors";
 import { fakeIncoming } from "@/lib/whatsapp/inbound";
-import { deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
+import { addReadyTemplates, deleteTemplate, saveTemplate, syncTemplates } from "@/lib/whatsapp/library";
+import { READY_NO_ANSWER } from "@/lib/whatsapp/ready";
 import { clearOptOut, setConsent, setOptOut } from "@/lib/whatsapp/optout";
+import { addChatAsLead, deleteUnassignedChats, removeAutoLeads, setUnknownMode } from "@/lib/whatsapp/unassigned";
+import { sendToUser } from "@/lib/push";
+import { withUndo } from "@/lib/undo";
 import { cleanRules, saveRules } from "@/lib/whatsapp/rules";
 
 const by = (u: CurrentUser) => ({ id: u.id, name: u.name });
@@ -39,7 +44,86 @@ const refresh = () => revalidatePath("/", "layout");
 
 // ---------------------------------------------------------------- conversations
 
-/** A conversation this person may see and answer: one of a client they see. */
+/**
+ * A conversation with a number that isn't a client becomes a client: a card with the name from WhatsApp, the phone and
+ * the source "וואטסאפ", assigned by the rules for new clients, with the conversation so far on its timeline. A number
+ * that meanwhile became a client is linked to that card.
+ */
+export async function addChatLeadAction(chatId: string): Promise<ActionResult<{ leadId: string }>> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.add_lead");
+    const cid = await visibleChat(u, chatId);
+    const { result, undoId } = await withUndo(u.id, "הוספת שיחה מוואטסאפ כליד", (tx, rec) => addChatAsLead(tx, rec, cid, by(u)));
+    // asked to be removed while not yet a client: no marketing messages now either
+    if (result.optOut) await setOptOut(result.leadId, "word", null).catch(() => {});
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.add_lead", targetType: "lead", targetId: result.leadId, targetName: result.name, ip: await requestIp() });
+    // the client manager hears about it, unless they added it themselves
+    if (result.ownerId && result.ownerId !== u.id)
+      await sendToUser(result.ownerId, { title: "לקוח חדש מוואטסאפ", body: `${result.name} שויך אליך`, url: `/whatsapp?c=${cid}`, tag: `wa-${cid}` }).catch(() => {});
+    refresh();
+    const message = !result.created
+      ? `המספר כבר קיים כלקוח ${result.name}. השיחה קושרה לכרטיס`
+      : `${result.name} נוסף כלקוח` + (result.ownerName ? (result.ownerId === u.id ? " אצלך" : ` ושויך ל${result.ownerName}`) : "");
+    return { message, undoId, data: { leadId: result.leadId } };
+  });
+}
+
+/** Removes cards WhatsApp opened by itself, chosen on the settings screen, with their conversations or keeping them under "לא משויכים". */
+export async function removeAutoLeadsAction(ids: string[], chats = true): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("leads.delete");
+    const list = z.array(id).min(1, "צריך לבחור לפחות כרטיס אחד").max(300).parse(ids);
+    const gone = await removeAutoLeads(list, { chats: !!chats });
+    if (!gone.length) throw new ActionError("הכרטיסים שנבחרו כבר לא ברשימה");
+    const ip = await requestIp();
+    for (const g of gone)
+      await audit({ actorId: u.id, actorName: u.name, action: "lead.delete", targetType: "lead", targetId: g.id, targetName: g.name, meta: { why: "נפתח אוטומטית מהודעה בוואטסאפ", chats: !!chats } as never, ip });
+    refresh();
+    const n = gone.length === 1 ? "כרטיס אחד הוסר" : `${gone.length} כרטיסים הוסרו`;
+    return { message: chats ? `${n}, עם השיחות` : `${n}. השיחות נמצאות ב״לא משויכים״` };
+  });
+}
+
+/**
+ * Deletes a conversation with a number that isn't a client, with all its messages: a private conversation that reached
+ * the system. In WhatsApp on the phone it stays. A client's conversation can't be deleted here.
+ */
+export async function deleteChatAction(chatId: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.unassigned");
+    const cid = await visibleChat(u, chatId);
+    if (!(await deleteUnassignedChats([cid]))) throw new ActionError("אפשר למחוק רק שיחה ממספר שאינו לקוח");
+    // no number or name in the log: the conversation was a private one
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.delete_chat", ip: await requestIp() });
+    refresh();
+    return { message: "השיחה נמחקה מהמערכת" };
+  });
+}
+
+/** Deletes every conversation with a number that isn't a client, from the settings screen. */
+export async function deleteAllUnassignedAction(): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("settings.manage");
+    const n = await deleteUnassignedChats();
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.delete_chats", meta: { count: n } as never, ip: await requestIp() });
+    refresh();
+    return { message: n ? (n === 1 ? "שיחה אחת נמחקה מהמערכת" : `${n} שיחות נמחקו מהמערכת`) : "אין שיחות כאלה" };
+  });
+}
+
+/** Whether messages from numbers that aren't clients are saved (under "לא משויכים") or not saved at all. */
+export async function setUnknownModeAction(mode: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("settings.manage");
+    const m = mode === "keep" ? "keep" : "drop";
+    await setUnknownMode(m);
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.unknown_numbers", meta: { mode: m } as never, ip: await requestIp() });
+    refresh();
+    return { message: m === "keep" ? "הודעות ממספרים שאינם לקוחות יישמרו תחת ״לא משויכים״" : "הודעות ממספרים שאינם לקוחות לא יישמרו במערכת" };
+  });
+}
+
+/** A conversation this person may see and answer: one of a client they see, or with a number that isn't a client if they may. */
 async function visibleChat(u: CurrentUser, chatId: string): Promise<string> {
   const chat = await prisma.waChat.findFirst({ where: { AND: [{ id: id.parse(chatId) }, chatScope(u)] }, select: { id: true } });
   if (!chat) throw new ActionError("השיחה לא נמצאה");
@@ -151,6 +235,25 @@ export async function deleteTemplateAction(templateId: string): Promise<ActionRe
     await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.template_delete", targetType: "waTemplate", targetId: t.id, targetName: t.title, ip: await requestIp() });
     refresh();
     return { message: `התבנית ״${t.title}״ נמחקה` };
+  });
+}
+
+/** The three messages to a client who didn't answer, ready-made: added as drafts, and submitted to Meta when the number is connected. */
+export async function addReadyTemplatesAction(): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.templates");
+    const r = await addReadyTemplates(by(u), READY_NO_ANSWER);
+    // the automation's steps take them where none was chosen yet (it stays off until someone turns it on)
+    if (isManagement(u)) {
+      const s = (await getAutoConfig()).noAnswer;
+      const steps = READY_NO_ANSWER.map((k, i) => s.steps[i] ?? r.ids[k] ?? null);
+      if (steps.some((x, i) => x !== s.steps[i])) await setAuto("noAnswer", { on: s.on, templateId: steps[0], steps });
+    }
+    await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.ready_templates", meta: { created: r.created, submitted: r.submitted }, ip: await requestIp() });
+    refresh();
+    const made = r.created ? (r.created === 1 ? "נוספה תבנית אחת" : `נוספו ${r.created} תבניות`) : "התבניות כבר קיימות";
+    if (r.problems.length) return { message: `${made}. ${r.problems[0]}` };
+    return { message: r.submitted ? `${made} והוגשו לאישור Meta` : waConfig() ? made : `${made} כטיוטות. הן יוגשו לאישור Meta כשהמספר העסקי יחובר` };
   });
 }
 
@@ -356,6 +459,8 @@ export async function checkConnectionAction(): Promise<ActionResult> {
     } catch (e) {
       throw new ActionError(`המספר מחובר, אבל ההרשמה לעדכונים מ-Meta נכשלה: ${waErrorInfo(e instanceof WaApiError ? e.code : null, e instanceof Error ? e.message : null).text}`);
     }
+    // Meta sends the number's messages to another address: they will never reach the system
+    if (p.route?.url && !sameHook(p.route.url, waWebhookUrl())) throw new ActionError(`המספר מחובר, אבל Meta שולחת את ההודעות שלו לכתובת אחרת: ${p.route.url}`);
     return { message: "החיבור ל-Meta תקין" };
   });
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "TaxCost" ADD COLUMN "source" TEXT NOT NULL DEFAULT 'manual';

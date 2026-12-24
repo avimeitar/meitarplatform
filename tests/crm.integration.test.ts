@@ -30,6 +30,66 @@ d("CRM rules on a real database", () => {
     return result;
   }
 
+  it("statuses a manager adds: shown by name, behaving like the built-in one, and gone with any other change", async () => {
+    const { saveList } = await import("@/lib/lists");
+    const { leadStatusName, extraOf } = await import("@/lib/crm/extraStatus");
+    const mortgage = { id: "mort01", name: "ממתין לאישור משכנתא", base: "process" };
+    const cold = { id: "cold01", name: "התקרר", base: "lost" };
+    const waiting = { id: "wait01", name: "התקיימה, ממתינים לתשובה", base: "held" };
+    await saveList("leadExtra", [mortgage, cold, { id: "bad", name: "", base: "process" }]);
+    await saveList("meetingExtra", [waiting]);
+    const lists = await (await import("@/lib/lists")).getLists();
+    expect(lists.leadExtra.map((x) => x.id)).toEqual(["mort01", "cold01"]);
+
+    const { leadId } = await newLead("+972500000909");
+    await undo.withUndo(by.id, "x", (tx, rec) => crm.setLeadStatus(tx, rec, leadId, "process", by.id, { sub: mortgage }));
+    let l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus]).toEqual(["process", "mort01"]);
+    expect(leadStatusName(l.status, l.subStatus, lists.leadExtra)).toBe("ממתין לאישור משכנתא");
+    let last = await prisma.activity.findFirstOrThrow({ where: { leadId, kind: "status" }, orderBy: { createdAt: "desc" } });
+    expect(last.text).toBe("הסטטוס השתנה מ״חדש״ ל״ממתין לאישור משכנתא״");
+    // still an open client: in the queue's statuses
+    const { OPEN_STATUSES } = await import("@/lib/crm/constants");
+    expect(OPEN_STATUSES).toContain(l.status);
+
+    // a meeting with an added status; booking it takes the client to "נקבעה פגישה", which takes the added one off
+    const start = new Date(Date.now() - 3600_000);
+    const { result: m } = await undo.withUndo(by.id, "book", (tx, rec) => crm.bookMeeting(tx, rec, leadId, by, { start, place: "זום", direct: true }));
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus]).toEqual(["meet", null]);
+    const r = await undo.withUndo(by.id, "x", (tx, rec) => crm.setMeetingStatus(tx, rec, m.id, "held", by, waiting));
+    expect(r.result).toContain("התקיימה, ממתינים לתשובה");
+    let mt = await prisma.meeting.findUniqueOrThrow({ where: { id: m.id } });
+    expect([mt.status, mt.subStatus]).toEqual(["held", "wait01"]);
+    // it behaves like "held": the client went to "התקיימה פגישה" with a follow-up call
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect(l.status).toBe("held");
+    expect(await prisma.task.count({ where: { leadId, auto: "follow", done: false } })).toBe(1);
+    // the built-in "held" again: only the added one goes, nothing else happens twice
+    await undo.withUndo(by.id, "x", (tx, rec) => crm.setMeetingStatus(tx, rec, m.id, "held", by));
+    mt = await prisma.meeting.findUniqueOrThrow({ where: { id: m.id } });
+    expect([mt.status, mt.subStatus]).toEqual(["held", null]);
+    expect(await prisma.task.count({ where: { leadId, auto: "follow", done: false } })).toBe(1);
+    expect(extraOf("held", "wait01", lists.meetingExtra)?.name).toBe("התקיימה, ממתינים לתשובה");
+    expect(extraOf("set", "wait01", lists.meetingExtra)).toBeNull();
+
+    // a closed one: like "לא רלוונטי", the reason is its name
+    const { result: msg } = await undo.withUndo(by.id, "x", (tx, rec) => crm.logLost(tx, rec, leadId, by, cold.name, false, cold));
+    expect(msg).toBe("סומן ״התקרר״");
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus, l.lostReason]).toEqual(["lost", "cold01", "התקרר"]);
+    last = await prisma.activity.findFirstOrThrow({ where: { leadId, kind: "status" }, orderBy: { createdAt: "desc" } });
+    expect(last.text).toBe("הסטטוס השתנה מ״התקיימה פגישה״ ל״התקרר״");
+
+    // undo brings the added status back with the built-in one
+    const { undoId } = await undo.withUndo(by.id, "x", (tx, rec) => crm.setLeadStatus(tx, rec, leadId, "follow", by.id));
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: leadId } })).subStatus).toBeNull();
+    await undo.undo(by.id, undoId!);
+    l = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([l.status, l.subStatus]).toEqual(["lost", "cold01"]);
+    await prisma.setting.deleteMany({ where: { key: { in: ["statuses.lead", "statuses.meeting"] } } });
+  });
+
   it("a second inquiry from the same phone joins the existing lead", async () => {
     const a = await newLead("+972500000101");
     const b = await newLead("+972500000101");
@@ -658,19 +718,35 @@ d("CRM rules on a real database", () => {
       entry: [{ changes: [{ field: "messages", value: { contacts: [{ wa_id: from, profile: { name: "רונית שמש" } }], messages: [{ from, timestamp: String(Math.floor(Date.now() / 1000)), ...m }] } }] }],
     });
 
-    // a client writes from a number the system doesn't know: a new client from "וואטסאפ", a conversation, a line on the card
+    // with the settings keeping such messages: someone writes from a number the system doesn't know, and it stays only
+    // a conversation, under "לא משויכים". No client, no card
+    const { setUnknownMode } = await import("@/lib/whatsapp/unassigned");
+    await setUnknownMode("keep");
     const hello = delivery("972501119900", { id: "wamid.IN1", type: "text", text: { body: "שלום, אפשר פרטים?" } });
     expect(await inbound.takeDelivery(hello)).toBe(0);
     // Meta sent it twice: taken once
     expect(await inbound.takeDelivery(hello)).toBe(0);
-    const ronit = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972501119900" } });
-    expect(ronit).toMatchObject({ name: "רונית שמש", source: "וואטסאפ" });
+    expect(await prisma.lead.count({ where: { phone: "+972501119900" } })).toBe(0);
     const chat = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501119900" } });
-    expect(chat).toMatchObject({ leadId: ronit.id, unread: 1, listed: true });
+    expect(chat).toMatchObject({ leadId: null, unread: 1, listed: true, profileName: "רונית שמש" });
     expect(await prisma.waMessage.count({ where: { chatId: chat.id, direction: "in" } })).toBe(1);
-    expect(await prisma.activity.count({ where: { leadId: ronit.id, kind: "wa", direction: "in" } })).toBe(1);
 
-    // "הסר" alone: removed at once, and the confirmation goes back to the client
+    // "הסר" from a number that isn't a client: kept, with nothing to remove from yet and no reply
+    await inbound.takeDelivery(delivery("972501119900", { id: "wamid.IN1b", type: "text", text: { body: "הסר" } }));
+    expect(await prisma.waMessage.count({ where: { chatId: chat.id, direction: "out" } })).toBe(0);
+
+    // someone adds the conversation as a client: the name from WhatsApp, source "וואטסאפ", the conversation on the card
+    const { addChatAsLead } = await import("@/lib/whatsapp/unassigned");
+    const { Recorder } = await import("@/lib/undo");
+    const added = await prisma.$transaction((tx) => addChatAsLead(tx, new Recorder(tx), chat.id, { id: "u-wa", name: "אורנה לוי" }));
+    expect(added).toMatchObject({ name: "רונית שמש", created: true, optOut: true });
+    const ronit = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972501119900" } });
+    expect(ronit).toMatchObject({ id: added.leadId, name: "רונית שמש", source: "וואטסאפ", createdById: "u-wa" });
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { id: chat.id } })).leadId).toBe(ronit.id);
+    expect(await prisma.activity.count({ where: { leadId: ronit.id, kind: "wa", direction: "in" } })).toBe(2);
+    await expect(prisma.$transaction((tx) => addChatAsLead(tx, new Recorder(tx), chat.id, { id: "u-wa", name: "אורנה לוי" }))).rejects.toThrow("כבר משויכת");
+
+    // a client now: "הסר" alone removes at once, and the confirmation goes back to the client
     await inbound.takeDelivery(delivery("972501119900", { id: "wamid.IN2", type: "text", text: { body: "הסר" } }));
     expect(await prisma.lead.findUniqueOrThrow({ where: { id: ronit.id } })).toMatchObject({ optOutHow: "word", optOutAt: expect.any(Date) });
     expect(await prisma.waMessage.count({ where: { chatId: chat.id, direction: "out", kind: "text" } })).toBe(1);
@@ -821,5 +897,810 @@ d("automations, campaign costs and Meta events on a real database", () => {
     const run = await prisma.automationRun.findUnique({ where: { key: `capi:won:${a.id}` } });
     expect(run?.status).toBe("SENT");
     expect(await prisma.automationRun.count({ where: { kind: "capi", leadId: b.id } })).toBe(0);
+  });
+
+});
+
+d("copying from Fireberry on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  let by: { id: string; name: string };
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "Lead", "Activity", "Meeting", "Task", "Inquiry", "ActionLog", "ArchiveRecord", "ArchiveBatch", "Setting" CASCADE');
+    const role = await prisma.role.upsert({ where: { key: "fb-agent" }, update: {}, create: { key: "fb-agent", name: "סוכן פיירברי", permissions: [] } });
+    const u = await prisma.user.upsert({ where: { email: "fb@users.meitar.invalid" }, update: {}, create: { id: "u-fb", name: "סוכנת פיירברי", email: "fb@users.meitar.invalid", roleId: role.id } });
+    by = { id: u.id, name: u.name };
+  });
+  afterAll(async () => {
+    await prisma?.$disconnect();
+  });
+
+  it("Fireberry copy: tasks and meetings ahead, the client here, out of the archive or new, and never twice", async () => {
+    const fbf = await import("@/lib/fireberryFuture");
+    const archive = await import("@/lib/archive");
+    const repId = "aaaaaaaa-0000-4000-8000-000000000001";
+    const hostFb = "aaaaaaaa-0000-4000-8000-000000000002";
+    const host = await prisma.user.create({ data: { id: "u-fb-dror", name: "דרור פיירברי", email: "fb-dror@users.meitar.invalid", roleId: (await prisma.user.findUniqueOrThrow({ where: { id: by.id } })).roleId } });
+    // one client already here, one in the archive (with a note from before), one new
+    const here = await prisma.lead.create({ data: { name: "כבר כאן", phone: "+972500000901", source: "פייסבוק" } });
+    const gone = await prisma.lead.create({ data: { name: "בארכיון", phone: "+972500000902", source: "פייסבוק", status: "lost", activities: { create: { kind: "note", text: "הערה מלפני הארכיון" } } } });
+    await archive.archiveSelected(by, [gone.id]);
+    const task = (id: string, client: string, due: string | null, done = false) => ({ id, clientId: client, owner: repId, ownerName: "סוכנת פיירברי", subject: `משימה ${id.slice(0, 1)}`, description: "", due, created: "2026-12-01T10:00:00", done, doneAt: null });
+    const g = (n: number) => `${n}`.repeat(8) + "-0000-0000-0000-000000000000";
+    const client = (id: string, phone: string, name: string, extra: Partial<import("@/lib/fireberryFuture").FbClient> = {}) => ({ id, name, phone, rawPhone: phone, email: "", status: "בתהליך", source: "ספק ב", owner: repId, ownerName: "סוכנת פיירברי", created: "2026-11-01T10:00:00", next: null, notes: [], tasks: [], meetings: [], ...extra });
+    const b: import("@/lib/fireberryFuture").Bundle = {
+      at: new Date().toISOString(),
+      reps: [repId],
+      since: "2026-12-01",
+      users: [{ id: repId, name: "סוכנת פיירברי", active: true }, { id: hostFb, name: "דרור פיירברי", active: true }],
+      futureTasks: [g(1), g(2), g(3)],
+      futureMeetings: [g(7)],
+      loose: 0,
+      clients: [
+        client(g(11), here.phone, "כבר כאן", { tasks: [task(g(1), g(11), "2099-01-05T10:00:00"), task(g(4), g(11), null)], notes: [{ id: g(5), text: "הערה מפיירברי", created: "2026-11-02T10:00:00", by: "סוכנת פיירברי" }] }),
+        client(g(12), "+972500000902", "בארכיון", { tasks: [task(g(2), g(12), "2099-01-06T10:00:00")] }),
+        client(g(13), "+972500000903", "חדש", {
+          tasks: [task(g(3), g(13), "2099-01-07T10:00:00"), task(g(6), g(13), "2026-11-01T10:00:00", true)],
+          meetings: [{ id: g(7), clientId: g(13), clientName: "חדש", owner: repId, ownerName: "סוכנת פיירברי", agent: hostFb, agentName: "דרור פיירברי", start: "2099-01-08T16:00:00", end: null, status: 5, statusName: "אושר למחר", place: "", subject: "מטרו", description: "", created: "2026-12-01T10:00:00" },
+            { id: g(8), clientId: g(13), clientName: "חדש", owner: repId, ownerName: "סוכנת פיירברי", agent: null, agentName: null, start: "2026-11-20T10:00:00", end: null, status: 3, statusName: "תואמה", place: "", subject: "ישנה", description: "", created: "2026-11-10T10:00:00" },
+          ],
+        }),
+        client(g(14), "", "בלי טלפון", { phone: null }),
+      ],
+    };
+    const plan = await fbf.makePlan(b);
+    expect(plan.clients.map((c) => [c.name, c.where])).toEqual(
+      expect.arrayContaining([["כבר כאן", "active"], ["בארכיון", "archive"], ["חדש", "new"], ["בלי טלפון", "nophone"]]),
+    );
+    const map = Object.fromEntries(plan.people.map((p) => [p.name, p.userId]));
+    expect(map["סוכנת פיירברי"]).toBe(by.id);
+    expect(map["דרור פיירברי"]).toBe(host.id);
+
+    const r = await fbf.applyBundle(b, map, by);
+    expect(r).toMatchObject({ clients: 3, restored: 1, created: 1, tasks: 3, meetings: 1, skipped: 1, failed: [] });
+    // the tasks ahead are the rep's; the rest is history, with no user so it doesn't count as today's work
+    expect(await prisma.task.count({ where: { externalId: { startsWith: "fbt:" }, userId: by.id } })).toBe(3);
+    const hist = await prisma.activity.findMany({ where: { externalId: { not: null } }, select: { userId: true, kind: true } });
+    expect(hist.length).toBe(4);
+    // a meeting that was is a line in the history, not a meeting waiting to be marked
+    expect(hist.filter((a) => a.kind === "meeting")).toHaveLength(1);
+    expect(await prisma.meeting.count({ where: { startAt: { lt: new Date() }, lead: { phone: "+972500000903" } } })).toBe(0);
+    // no extra notice on the cards: they look like any lead
+    expect(await prisma.activity.count({ where: { kind: "system" } })).toBe(0);
+    expect(hist.every((a) => a.userId === null)).toBe(true);
+    // out of the archive, with what it had there, and no longer in the archive
+    const back = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000902" }, include: { activities: true, inquiries: true } });
+    expect(back.activities.some((a) => a.text === "הערה מלפני הארכיון")).toBe(true);
+    expect(back.status).toBe("process");
+    expect(back.ownerId).toBe(by.id);
+    expect(await prisma.archiveRecord.count({ where: { kind: "lead", phone: "+972500000902" } })).toBe(0);
+    // the new one: marked as copied, so the automations leave it alone; its meeting is confirmed, with Dror as host
+    const fresh = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000903" }, include: { inquiries: true, meetings: true } });
+    expect(fresh.inquiries.some((i) => (i.payload as { fireberry?: boolean })?.fireberry === true)).toBe(true);
+    expect(fresh.meetings[0]).toMatchObject({ status: "set", confirmed: true, hostId: host.id, setById: by.id });
+    expect(fresh.nextAt?.getFullYear()).toBe(2099);
+    // the client already here keeps its card
+    expect(await prisma.lead.count({ where: { phone: here.phone } })).toBe(1);
+
+    // again: nothing is added twice
+    const again = await fbf.applyBundle(b, map, by);
+    expect(again).toMatchObject({ restored: 0, created: 0, tasks: 0, meetings: 0, history: 0 });
+    expect((await fbf.makePlan(b)).fresh).toEqual({ tasks: 0, meetings: 0, history: 0 });
+  });
+
+  it("Fireberry copy: a lead new in Fireberry goes to its rep there, even when someone else has it here", async () => {
+    const fbf = await import("@/lib/fireberryFuture");
+    const repId = "aaaaaaaa-0000-4000-8000-000000000001";
+    const other = await prisma.user.create({ data: { id: "u-fb-other", name: "מישהי אחרת", email: "fb-other@users.meitar.invalid", roleId: (await prisma.user.findUniqueOrThrow({ where: { id: by.id } })).roleId } });
+    // came in through the new system too, and the round went to someone else
+    const twice = await prisma.lead.create({ data: { name: "ליד כפול", phone: "+972500000911", source: "פייסבוק", ownerId: other.id } });
+    const g = (n: number) => `${n}`.repeat(8) + "-1111-1111-1111-111111111111";
+    const client = (id: string, phone: string, name: string) => ({ id, name, phone, rawPhone: phone, email: "", status: "חדש", source: "ספק ב", owner: repId, ownerName: "סוכנת פיירברי", created: "2026-12-20T10:00:00", next: null, notes: [], tasks: [], meetings: [] });
+    const b: import("@/lib/fireberryFuture").Bundle = {
+      at: new Date().toISOString(),
+      reps: [repId],
+      since: "2026-12-01",
+      users: [{ id: repId, name: "סוכנת פיירברי", active: true }],
+      futureTasks: [],
+      futureMeetings: [],
+      loose: 0,
+      newLeads: [g(1), g(2)],
+      newSince: "2026-12-08",
+      clients: [client(g(1), twice.phone, "ליד כפול"), client(g(2), "+972500000912", "ליד חדש לגמרי")],
+    };
+    const plan = await fbf.makePlan(b);
+    expect(plan.totals).toMatchObject({ newLeads: 2, moves: 1 });
+    expect(plan.clients.find((c) => c.name === "ליד כפול")).toMatchObject({ isNew: true, moveFrom: "מישהי אחרת", owner: "סוכנת פיירברי" });
+    const map = Object.fromEntries(plan.people.map((p) => [p.name, p.userId]));
+    const r = await fbf.applyBundle(b, map, by);
+    expect(r).toMatchObject({ clients: 2, created: 1, failed: [] });
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: twice.id } })).ownerId).toBe(by.id);
+    expect(await prisma.leadAssignment.count({ where: { leadId: twice.id, userId: by.id } })).toBe(1);
+    const fresh = await prisma.lead.findUniqueOrThrow({ where: { phone: "+972500000912" } });
+    expect(fresh).toMatchObject({ ownerId: by.id, status: "new" });
+    // nothing more the second time
+    expect((await fbf.makePlan(b)).totals.moves).toBe(0);
+  });
+});
+
+d("tax refunds on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "TaxLead", "TaxNote", "TaxCost" CASCADE');
+    await prisma.setting.deleteMany({ where: { key: { startsWith: "tax." } } });
+  });
+  afterAll(async () => {
+    await prisma?.$disconnect();
+  });
+
+  it("a lead from Make comes in once, the same phone again is a note, and nothing reaches the real estate clients", async () => {
+    const tax = await import("@/lib/tax");
+    const leadsBefore = await prisma.lead.count();
+    const a = await tax.takeTaxLead({ full_name: "דנה בדיקה", phone_number: "+972521110001", campaign_name: "שכירים", adset_name: "נשים", ad_name: "סרטון 1", "כמה שנים": "8" });
+    expect(a).toMatchObject({ ok: true, created: true });
+    const again = await tax.takeTaxLead({ full_name: "דנה בדיקה", phone_number: "052-111-0001", campaign_name: "שכירים" });
+    expect(again).toMatchObject({ ok: true, created: false });
+    expect(await tax.takeTaxLead({ full_name: "בלי טלפון" })).toMatchObject({ ok: false });
+    const l = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972521110001" }, include: { notes: true } });
+    expect(l).toMatchObject({ name: "דנה בדיקה", campaign: "שכירים", adset: "נשים", ad: "סרטון 1", status: "new" });
+    expect(l.notes.map((n) => n.kind)).toEqual(["in"]);
+    expect(await prisma.lead.count()).toBe(leadsBefore);
+
+    // the numbers of the month: leads, cost, cost per lead, refunds and fees
+    await prisma.taxLead.update({ where: { id: l.id }, data: { status: "refunded", fee: 1500 } });
+    await tax.takeTaxLead({ full_name: "שני", phone_number: "+972521110002", campaign_name: "שכירים" });
+    const month = (await import("@/lib/crm/campaigns")).monthOf(new Date());
+    await tax.setTaxCost("שכירים", month, 600);
+    const r = await tax.taxReport(month);
+    expect(r.lines.find((x) => x.campaign === "שכירים")).toMatchObject({ leads: 2, cost: 600, cpl: 300, refunded: 1, fees: 1500, working: 1 });
+    expect(r.byStatus.refunded).toBe(1);
+  });
+
+  it("a row of the sheet keeps the time it came in, in the sheet's ways of writing it", async () => {
+    const tax = await import("@/lib/tax");
+    const now = new Date(2026, 11, 23, 12, 0);
+    expect(tax.rowTime({ created_time: "2026-12-01T10:00:00+0200" }, now)?.toISOString()).toBe("2026-12-01T08:00:00.000Z");
+    expect(tax.rowTime({ "תאריך": "21/12/2026 14:05" }, now)?.getHours()).toBe(14);
+    expect(tax.rowTime({ "תאריך": "21/12/2026 14:05" }, now)?.getDate()).toBe(21);
+    expect(tax.rowTime({ Date: "2030-01-01" }, now)).toBeUndefined();
+    expect(tax.rowTime({ name: "2026-12-01" }, now)).toBeUndefined();
+    const r = await tax.takeTaxLead({ "שם מלא": "רחל גיליון", "טלפון": "054-999-1111", "קמפיין": "פנסיונרים", "תאריך": "20/12/2026 09:30" }, { at: tax.rowTime({ "תאריך": "20/12/2026 09:30" }, now), by: "Google Sheets" });
+    expect(r).toMatchObject({ ok: true, created: true });
+    const l = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972549991111" } });
+    expect(l).toMatchObject({ name: "רחל גיליון", campaign: "פנסיונרים" });
+    expect(l.createdAt.getDate()).toBe(20);
+  });
+
+  it("only system administrators, and once it is someone's, only theirs", async () => {
+    const tax = await import("@/lib/tax");
+    const { ALL_PERMISSIONS } = await import("@/lib/permissions");
+    const admin = { id: "a1", permissions: [...ALL_PERMISSIONS] };
+    const other = { id: "a2", permissions: [...ALL_PERMISSIONS] };
+    const rep = { id: "r1", permissions: ["leads.view_all", "leads.edit"] as typeof ALL_PERMISSIONS };
+    expect(await tax.taxAllowed(rep)).toBe(false);
+    expect(await tax.taxAllowed(admin)).toBe(true);
+    await tax.setTaxOwners(["a1"]);
+    expect(await tax.taxAllowed(admin)).toBe(true);
+    expect(await tax.taxAllowed(other)).toBe(false);
+    // the intake address works with its key only
+    const key = await tax.newTaxKey();
+    expect(await tax.taxKeyMatches(key)).toBe(true);
+    expect(await tax.taxKeyMatches(key + "x")).toBe(false);
+    expect(await tax.taxKeyMatches(null)).toBe(false);
+  });
+});
+
+d("tax refunds: a Google Sheet the system reads by itself", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  const real = globalThis.fetch;
+  let csv = "";
+  let shared = true;
+  let reads = 0;
+  const HEAD = "תאריך,שם מלא,טלפון,מקור,מזהה ליד,האם שכיר/ה,משכורת ברוטו,סטטוס פלנדו,פירוט פלנדו\n";
+  const row = (d: string, name: string, phone: string, id: string) => `${d},${name},${phone},פייסבוק,${id},"כן,_שכיר/ה",עד_6000_₪,נשלח,New contact\n`;
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "TaxLead" CASCADE');
+    await prisma.setting.deleteMany({ where: { key: { startsWith: "tax.sheet" } } });
+    globalThis.fetch = (async (input: string | URL) => {
+      const u = new URL(String(input));
+      if (!u.hostname.endsWith("docs.google.com")) return new Response("no", { status: 500 });
+      reads++;
+      if (!shared) return new Response("<html>sign in</html>", { status: 200, headers: { "content-type": "text/html" } });
+      return new Response(csv, { status: 200, headers: { "content-type": "text/csv; charset=utf-8" } });
+    }) as typeof fetch;
+  });
+  afterAll(async () => {
+    globalThis.fetch = real;
+    await prisma?.$disconnect();
+  });
+
+  it("reads the link and the tab, and keeps money and other systems' columns out", async () => {
+    const m = await import("@/lib/taxSheets");
+    expect(m.parseSheetUrl("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit?pli=1&gid=77#gid=77")).toEqual({ doc: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd", gid: "77" });
+    expect(m.parseSheetUrl("https://example.com/x")).toBeNull();
+    const r = m.sheetRow(["תאריך", "שם מלא", "טלפון", "משכורת ברוטו", "סטטוס פלנדו", "האם שכיר/ה"], ["2026-12-01 10:00", "דנה", "0521234567", "עד_6000_₪", "נשלח", "כן,_שכיר/ה"], "פייסבוק");
+    expect(r?.body).toEqual({ תאריך: "2026-12-01 10:00", "שם מלא": "דנה", טלפון: "0521234567", "האם שכיר/ה": "כן, שכיר/ה", פלטפורמה: "פייסבוק" });
+    expect(m.sheetRow(["שם", "טלפון"], ["<test lead: dummy data for x>", "0521234567"], "")).toBeNull();
+  });
+
+  it("brings in what is in the sheet once, then only new rows, and says when it can't read it", async () => {
+    const m = await import("@/lib/taxSheets");
+    // one lead already came in from the file import, at the same moment
+    const tax = await import("@/lib/tax");
+    await tax.takeTaxLead({ "שם מלא": "יוסי כהן", טלפון: "0521110001" }, { at: new Date(2026, 11, 1, 9, 0) });
+    csv = HEAD + row("2026-12-01 09:00", "יוסי כהן", "0521110001", "L1") + row("2026-12-02 11:30", "רונית לוי", "0521110002", "L2") + row("2026-12-02 12:00", "פסול", "12", "L3");
+    await expect(m.addTaxSheet("not a link", "x", "")).rejects.toThrow(/קישור/);
+    const s = await m.addTaxSheet("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit#gid=0", "לידים מפייסבוק", "פייסבוק");
+    await expect(m.addTaxSheet("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit#gid=0", "שוב", "")).rejects.toThrow(/כבר מחובר/);
+    const r1 = await m.syncTaxSheets(new Date(2026, 11, 3, 10, 0));
+    expect(r1).toMatchObject({ rows: 3, created: 1, skipped: 1, failed: 1, again: 0 });
+    const ronit = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972521110002" } });
+    expect(ronit.platform).toBe("פייסבוק");
+    expect(ronit.createdAt.getTime()).toBe(new Date(2026, 11, 2, 11, 30).getTime());
+    expect(JSON.stringify(ronit.payload)).not.toMatch(/6000|פלנדו|נשלח/);
+    // the lead from the import got no "came in again"
+    const yossi = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972521110001" }, include: { notes: true } });
+    expect(yossi.notes.filter((n) => n.kind === "in")).toHaveLength(0);
+
+    // nothing new: nothing happens; a new row, and someone who wrote again
+    expect(await m.syncTaxSheets(new Date(2026, 11, 3, 10, 6))).toMatchObject({ created: 0, again: 0 });
+    csv += row("2026-12-03 10:10", "משה", "0521110003", "L4") + row("2026-12-03 10:12", "רונית לוי", "0521110002", "L5");
+    expect(await m.syncTaxSheets(new Date(2026, 11, 3, 10, 15))).toMatchObject({ created: 1, again: 1 });
+    expect((await m.taxSheets())[0]).toMatchObject({ rows: 5, taken: 2, error: null });
+
+    // read on its own every few minutes, not on every page
+    const n = reads;
+    await m.syncTaxSheetsIfStale(new Date(2026, 11, 3, 10, 17));
+    expect(reads).toBe(n);
+    shared = false;
+    await m.syncTaxSheetsIfStale(new Date(2026, 11, 3, 10, 21));
+    expect(reads).toBe(n + 1);
+    expect((await m.taxSheets())[0].error).toMatch(/שיתוף/);
+
+    await m.removeTaxSheet(s.id);
+    expect(await m.taxSheets()).toHaveLength(0);
+    expect(await prisma.taxLead.count()).toBe(3);
+    shared = true;
+  });
+});
+
+d("tax refunds: costs from the ad account on Facebook", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  const real = globalThis.fetch;
+  const calls: string[] = [];
+  let insights: { campaign_name: string; spend: string; date_start: string }[] = [];
+  let fail: { code: number; message: string } | null = null;
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "TaxCost" CASCADE');
+    await prisma.setting.deleteMany({ where: { key: "tax.meta" } });
+    globalThis.fetch = (async (input: string | URL) => {
+      const u = new URL(String(input));
+      calls.push(u.pathname + "?" + u.searchParams.toString());
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      if (fail) return json({ error: fail }, 400);
+      if (u.pathname.endsWith("/me/adaccounts")) return json({ data: [{ account_id: "111", name: "נדל״ן", currency: "ILS", account_status: 1 }, { account_id: "222", name: "החזרי מס", currency: "ILS", account_status: 1 }] });
+      if (u.pathname.endsWith("/act_222/insights")) return json({ data: insights });
+      return json({ error: { message: "unknown", code: 100 } }, 400);
+    }) as typeof fetch;
+  });
+  afterAll(async () => {
+    globalThis.fetch = real;
+    await prisma?.$disconnect();
+  });
+
+  it("connects with a token, pulls a year at first and two months after, and leaves typed costs alone", async () => {
+    const m = await import("@/lib/taxMeta");
+    const tax = await import("@/lib/tax");
+    await expect(m.setTaxMetaToken("short")).rejects.toThrow();
+    const accounts = await m.setTaxMetaToken("EAAB" + "x".repeat(40));
+    expect(accounts.map((a) => a.id)).toEqual(["111", "222"]);
+    // the token is kept sealed
+    const raw = JSON.stringify((await prisma.setting.findUniqueOrThrow({ where: { key: "tax.meta" } })).value);
+    expect(raw).not.toContain("EAAB");
+    await expect(m.setTaxMetaAccount("999")).rejects.toThrow();
+    await m.setTaxMetaAccount("222");
+
+    await tax.setTaxCost("ידני", "2026-12", 300);
+    insights = [
+      { campaign_name: "שכירים", spend: "1234.56", date_start: "2026-12-01" },
+      { campaign_name: "פנסיונרים", spend: "400.2", date_start: "2026-12-01" },
+      { campaign_name: "שכירים", spend: "999", date_start: "2026-03-01" },
+    ];
+    const now = new Date(2026, 11, 23, 12, 0);
+    const r1 = await m.syncTaxMeta(now);
+    expect(r1.months).toHaveLength(12);
+    expect(calls.at(-1)).toContain("2026-01-01");
+    expect(calls.at(-1)).toContain("level=campaign");
+    const dec = await prisma.taxCost.findMany({ where: { month: "2026-12" }, orderBy: { campaign: "asc" } });
+    expect(dec.map((c) => [c.campaign, c.amount, c.source])).toEqual([
+      ["ידני", 300, "manual"],
+      ["פנסיונרים", 400, "meta"],
+      ["שכירים", 1235, "meta"],
+    ]);
+    expect((await prisma.taxCost.findUniqueOrThrow({ where: { campaign_month: { campaign: "שכירים", month: "2026-03" } } })).amount).toBe(999);
+
+    // later: only this month and the one before; a campaign Facebook no longer reports goes, March stays
+    insights = [{ campaign_name: "שכירים", spend: "1500", date_start: "2026-12-01" }];
+    const r2 = await m.syncTaxMeta(new Date(2026, 11, 23, 13, 0));
+    expect(r2.months).toEqual(["2026-11", "2026-12"]);
+    expect(calls.at(-1)).toContain("2026-11-01");
+    const dec2 = await prisma.taxCost.findMany({ where: { month: "2026-12" }, orderBy: { campaign: "asc" } });
+    expect(dec2.map((c) => [c.campaign, c.amount])).toEqual([["ידני", 300], ["שכירים", 1500]]);
+    expect(await prisma.taxCost.count({ where: { month: "2026-03" } })).toBe(1);
+
+    // the report uses them
+    expect((await tax.taxReport("2026-12", now)).lines.find((l) => l.campaign === "שכירים")?.cost).toBe(1500);
+  });
+
+  it("costs sent from outside (the daily pull through Claude) need the key, replace their months and leave typed ones", async () => {
+    const tax = await import("@/lib/tax");
+    const { POST } = await import("@/app/api/tax/costs/route");
+    const key = await tax.newTaxKey();
+    const send = (body: unknown, k: string | null = key) =>
+      POST(new Request("http://x/api/tax/costs", { method: "POST", headers: { "content-type": "application/json", ...(k ? { authorization: `Bearer ${k}` } : {}) }, body: JSON.stringify(body) }));
+    expect((await send({ months: ["2027-01"], costs: [] }, null)).status).toBe(401);
+    expect((await send({ months: ["2027-01"], costs: [] }, key + "x")).status).toBe(401);
+    expect(await (await send({ months: ["2027-01"], costs: [] }, key + "x")).json()).toMatchObject({ error: expect.stringMatching(/starts with tx_/) });
+    // the whole intake address pasted as the key works too
+    expect((await send({ months: ["2027-01"], costs: [] }, `https://crm.example/api/tax/leads?key=${key}`)).status).toBe(200);
+    expect((await send({ months: ["bad"], costs: [] })).status).toBe(400);
+    expect((await send({ months: ["2027-01"], costs: [{ campaign: "x", month: "2027-02", amount: 1 }] })).status).toBe(400);
+    await tax.setTaxCost("ידני ינואר", "2027-01", 70);
+    const ok = await send({ months: ["2027-01"], costs: [{ campaign: "עברית", month: "2027-01", amount: 1522.35 }, { campaign: "טריגרים", month: "2027-01", amount: "484.04" }] });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, total: 2006, campaigns: 2 });
+    // the next day: a campaign Facebook no longer reports goes, the typed one stays
+    await send({ months: ["2027-01"], costs: [{ campaign: "עברית", month: "2027-01", amount: 1600 }] });
+    const jan = await prisma.taxCost.findMany({ where: { month: "2027-01" }, orderBy: { campaign: "asc" } });
+    expect(jan.map((c) => [c.campaign, c.amount, c.source])).toEqual([
+      ["ידני ינואר", 70, "manual"],
+      ["עברית", 1600, "meta"],
+    ]);
+    const m = await import("@/lib/taxMeta");
+    expect(await m.metaCostsPushedAt()).toBeInstanceOf(Date);
+  });
+
+  it("a failure is kept and shown, and opening the pages does not ask Facebook again right away", async () => {
+    const m = await import("@/lib/taxMeta");
+    fail = { code: 190, message: "Error validating access token" };
+    const n = calls.length;
+    await m.syncTaxMetaIfStale(new Date(2026, 11, 23, 14, 0));
+    expect(calls.length).toBe(n + 1);
+    expect((await m.taxMetaState()).error).toMatch(/מפתח/);
+    await m.syncTaxMetaIfStale(new Date(2026, 11, 23, 14, 10));
+    expect(calls.length).toBe(n + 1);
+    fail = null;
+    await m.syncTaxMetaIfStale(new Date(2026, 11, 23, 14, 45));
+    expect(calls.length).toBe(n + 2);
+    expect((await m.taxMetaState()).error).toBeNull();
+  });
+});
+
+d("the messages to a client who didn't answer, on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  let auto: typeof import("@/lib/automations");
+  let flows: typeof import("@/lib/flows");
+  let inbound: typeof import("@/lib/whatsapp/inbound");
+  let acts: typeof import("@/lib/whatsapp/acts");
+  let crm: typeof import("@/lib/crm/service");
+  let undo: typeof import("@/lib/undo");
+  let owner: { id: string; name: string };
+  // Monday 14.12.2026 at 11:00, inside the sending hours
+  const mon = new Date(2026, 11, 14, 11, 0);
+  const plus = (d: Date, min: number) => new Date(d.getTime() + min * 60_000);
+  const delivery = (from: string, m: Record<string, unknown>) => ({
+    object: "whatsapp_business_account",
+    entry: [{ changes: [{ field: "messages", value: { contacts: [{ wa_id: from, profile: { name: "נועה כהן" } }], messages: [{ from, timestamp: String(Math.floor(Date.now() / 1000)), ...m }] } }] }],
+  });
+
+  beforeAll(async () => {
+    process.env.WHATSAPP_FAKE = "1";
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    auto = await import("@/lib/automations");
+    flows = await import("@/lib/flows");
+    inbound = await import("@/lib/whatsapp/inbound");
+    acts = await import("@/lib/whatsapp/acts");
+    crm = await import("@/lib/crm/service");
+    undo = await import("@/lib/undo");
+    await prisma.$executeRawUnsafe('TRUNCATE "AutomationRun", "LeadFlow", "WaMessage", "WaChat", "WaTemplate", "Lead", "Activity", "Task", "Meeting", "Setting" CASCADE');
+    const role = await prisma.role.upsert({ where: { key: "na-agent" }, update: {}, create: { key: "na-agent", name: "סוכן בדיקה", permissions: [] } });
+    const u = await prisma.user.upsert({ where: { email: "na@users.meitar.invalid" }, update: {}, create: { id: "u-na", name: "אורנה לוי", email: "na@users.meitar.invalid", roleId: role.id } });
+    owner = { id: u.id, name: u.name };
+    // the three ready-made templates, approved
+    const { READY, READY_NO_ANSWER } = await import("@/lib/whatsapp/ready");
+    const steps: string[] = [];
+    for (const k of READY_NO_ANSWER) {
+      const c = READY[k];
+      steps.push((await prisma.waTemplate.create({ data: { name: `na_${k}`, title: c.title, category: c.category, status: "APPROVED", body: c.body, buttons: c.buttons, examples: c.examples } })).id);
+    }
+    await auto.setAuto("noAnswer", { on: true, templateId: steps[0], steps }, plus(mon, -600));
+  });
+
+  /** A client in "בתהליך" whose call went unanswered at `at`. */
+  async function missed(phone: string, at: Date) {
+    const l = await prisma.lead.create({ data: { name: "נועה כהן", phone, source: "פייסבוק", status: "process", ownerId: owner.id, createdAt: plus(at, -60) } });
+    await prisma.activity.create({ data: { leadId: l.id, kind: "miss", text: "שיחה יוצאת: אין מענה (ניסיון 1)", userId: owner.id, createdAt: at } });
+    return l;
+  }
+  const flowOf = (leadId: string) => prisma.leadFlow.findFirstOrThrow({ where: { leadId } });
+  const sentTo = (leadId: string) => prisma.waMessage.findMany({ where: { chat: { leadId }, direction: "out" }, orderBy: { createdAt: "asc" } });
+
+  it("starts a few minutes after the missed call, then the next working day and three days later, and asks the client manager at the end", async () => {
+    const l = await missed("+972500000301", mon);
+    // too soon: the call can still be undone
+    await auto.runAutomations(plus(mon, 1));
+    expect(await prisma.leadFlow.count({ where: { leadId: l.id } })).toBe(0);
+    await auto.runAutomations(plus(mon, 3));
+    let f = await flowOf(l.id);
+    expect(f.step).toBe(1);
+    expect(f.nextAt).toEqual(new Date(2026, 11, 15, 10, 30));
+    let sent = await sentTo(l.id);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toBe("היי נועה, כאן אורנה מקבוצת מיתר. ניסינו להשיג אותך בטלפון בקשר לפנייה שלך על הפרויקטים שלנו. מתי נוח לך שנדבר?");
+    expect(sent[0].buttons).toEqual(["אפשר להתקשר עכשיו", "מתי נוח לכם?", "כבר לא רלוונטי"]);
+    // nothing more until it is due
+    await auto.runAutomations(plus(mon, 30));
+    expect(await sentTo(l.id)).toHaveLength(1);
+    await auto.runAutomations(new Date(2026, 11, 15, 10, 31));
+    f = await flowOf(l.id);
+    expect(f.step).toBe(2);
+    expect(f.nextAt).toEqual(new Date(2026, 11, 20, 10, 30));
+    await auto.runAutomations(new Date(2026, 11, 20, 10, 31));
+    f = await flowOf(l.id);
+    expect(f.step).toBe(3);
+    sent = await sentTo(l.id);
+    expect(sent.map((m) => m.text.slice(0, 12))).toEqual(["היי נועה, כא", "היי נועה, עד", "היי נועה, לא"]);
+    // still nothing back two working days later: a task to close the client or keep trying
+    await auto.runAutomations(new Date(2026, 11, 22, 10, 31));
+    expect((await flowOf(l.id)).status).toBe("DONE");
+    const task = await prisma.task.findFirstOrThrow({ where: { leadId: l.id, auto: "closecheck" } });
+    expect(task.userId).toBe(owner.id);
+    expect(task.title).toContain("לסגור את הפנייה");
+    expect(await prisma.automationRun.count({ where: { kind: "noAnswer", status: "SENT", leadId: l.id } })).toBe(3);
+  });
+
+  it("״אפשר להתקשר עכשיו״ stops the messages, opens an urgent task, puts the client first in the queue and answers the client", async () => {
+    const l = await missed("+972500000302", mon);
+    await auto.runAutomations(plus(mon, 3));
+    const first = (await sentTo(l.id))[0];
+    expect(await inbound.takeDelivery(delivery("972500000302", { id: "wamid.NA1", type: "button", context: { id: first.waId }, button: { text: "אפשר להתקשר עכשיו", payload: "ACT:call" } }))).toBe(0);
+    const f = await flowOf(l.id);
+    expect([f.status, f.stopWhy]).toEqual(["STOPPED", "replied"]);
+    const task = await prisma.task.findFirstOrThrow({ where: { leadId: l.id, auto: "callnow" } });
+    expect(task.userId).toBe(owner.id);
+    const q = await crm.buildQueue(owner.id, new Date());
+    expect(q[0].leadId).toBe(l.id);
+    expect(q[0].why).toContain("ביקשו בוואטסאפ שנתקשר עכשיו");
+    const answer = (await sentTo(l.id)).find((m) => m.kind === "text");
+    expect(answer?.text).toMatch(/^תודה! נתקשר אליך/);
+    // the tap is on the card, and the next round sends nothing more
+    expect(await prisma.activity.count({ where: { leadId: l.id, kind: "wa", direction: "in" } })).toBe(1);
+    await auto.runAutomations(new Date(2026, 11, 15, 10, 31));
+    expect((await sentTo(l.id)).filter((m) => m.kind === "template")).toHaveLength(1);
+    // a logged call closes the request
+    await undo.withUndo(owner.id, "noans", (tx, rec) => crm.logNoAnswer(tx, rec, l.id, owner));
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).done).toBe(true);
+  });
+
+  it("״מתי נוח לכם?״ offers three times, and the client's pick sets a call-back task at that time", async () => {
+    const l = await missed("+972500000303", mon);
+    await auto.runAutomations(plus(mon, 3));
+    await inbound.takeDelivery(delivery("972500000303", { id: "wamid.NA2", type: "button", button: { text: "מתי נוח לכם?", payload: "ACT:when" } }));
+    const choice = await prisma.waMessage.findFirstOrThrow({ where: { chat: { leadId: l.id }, kind: "interactive" } });
+    expect(choice.text).toBe("מתי נוח שנתקשר?");
+    expect(choice.buttons).toHaveLength(3);
+    const when = acts.callTimes(new Date())[1];
+    await inbound.takeDelivery(delivery("972500000303", { id: "wamid.NA3", type: "interactive", interactive: { type: "button_reply", button_reply: { id: `ACT:at:${when.at.toISOString()}`, title: when.title } } }));
+    const task = await prisma.task.findFirstOrThrow({ where: { leadId: l.id, auto: "callback", done: false } });
+    expect(task.dueAt).toEqual(when.at);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: l.id } })).nextAt).toEqual(when.at);
+    expect((await flowOf(l.id)).status).toBe("STOPPED");
+    expect((await sentTo(l.id)).at(-1)?.text).toMatch(/^סגרנו, נתקשר אליך/);
+  });
+
+  it("״כבר לא רלוונטי״ asks why, and the client manager gets a task to check and close, with the reason", async () => {
+    const l = await missed("+972500000304", mon);
+    await auto.runAutomations(plus(mon, 3));
+    await inbound.takeDelivery(delivery("972500000304", { id: "wamid.NA4", type: "button", button: { text: "כבר לא רלוונטי", payload: "ACT:lost" } }));
+    const task = await prisma.task.findFirstOrThrow({ where: { leadId: l.id, auto: "closecheck", done: false } });
+    const list = await prisma.waMessage.findFirstOrThrow({ where: { chat: { leadId: l.id }, kind: "interactive" } });
+    const reason = list.buttons[0];
+    expect(reason).toBeTruthy();
+    await inbound.takeDelivery(delivery("972500000304", { id: "wamid.NA5", type: "interactive", interactive: { type: "list_reply", list_reply: { id: "ACT:why:0", title: reason } } }));
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).title).toContain(`(${reason})`);
+    expect(await prisma.activity.count({ where: { leadId: l.id, kind: "status", text: { contains: reason } } })).toBe(1);
+    // the status itself stays for the client manager to decide
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: l.id } })).status).toBe("process");
+  });
+
+  it("an answered call stops the messages, a client reached lately doesn't start again, and an agent can stop them", async () => {
+    const l = await missed("+972500000305", mon);
+    await auto.runAutomations(plus(mon, 3));
+    await prisma.activity.create({ data: { leadId: l.id, kind: "call", text: "שיחה יוצאת: היה מענה", userId: owner.id, createdAt: plus(mon, 30) } });
+    await auto.runAutomations(new Date(2026, 11, 15, 10, 31));
+    const f = await flowOf(l.id);
+    expect([f.status, f.stopWhy]).toEqual(["STOPPED", "answered"]);
+    expect(await sentTo(l.id)).toHaveLength(1);
+    await prisma.activity.create({ data: { leadId: l.id, kind: "miss", text: "שיחה יוצאת: אין מענה (ניסיון 2)", userId: owner.id, createdAt: new Date(2026, 11, 15, 12, 0) } });
+    await auto.runAutomations(new Date(2026, 11, 15, 12, 5));
+    expect(await prisma.leadFlow.count({ where: { leadId: l.id } })).toBe(1);
+
+    const m = await missed("+972500000306", mon);
+    await auto.runAutomations(plus(mon, 3));
+    expect(await flows.stopFlow(m.id, "manual", { byId: owner.id })).toBe(true);
+    await auto.runAutomations(new Date(2026, 11, 15, 10, 31));
+    expect(await sentTo(m.id)).toHaveLength(1);
+    expect((await flowOf(m.id)).stopWhy).toBe("manual");
+  });
+
+  it("outside the sending hours the first message waits, and a client in a meeting stage gets none", async () => {
+    const late = await missed("+972500000307", new Date(2026, 11, 14, 21, 0));
+    await auto.runAutomations(new Date(2026, 11, 14, 21, 5));
+    expect((await flowOf(late.id)).step).toBe(0);
+    expect(await sentTo(late.id)).toHaveLength(0);
+    await auto.runAutomations(new Date(2026, 11, 15, 9, 1));
+    expect((await flowOf(late.id)).step).toBe(1);
+
+    const met = await missed("+972500000308", mon);
+    await prisma.lead.update({ where: { id: met.id }, data: { status: "meet" } });
+    await auto.runAutomations(plus(mon, 3));
+    expect(await prisma.leadFlow.count({ where: { leadId: met.id } })).toBe(0);
+  });
+});
+
+d("a number that works in the WhatsApp app too, and the log of deliveries, on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  let inbound: typeof import("@/lib/whatsapp/inbound");
+  const env = { ...process.env };
+  const change = (field: string, value: Record<string, unknown>) => ({ object: "whatsapp_business_account", entry: [{ changes: [{ field, value }] }] });
+  const ts = () => String(Math.floor(Date.now() / 1000));
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    // a real number's settings (nothing here calls Meta): deliveries about another number are left alone
+    process.env.WHATSAPP_FAKE = "0";
+    process.env.WHATSAPP_TOKEN = "test-token";
+    process.env.WHATSAPP_PHONE_NUMBER_ID = "1024669384070249";
+    process.env.WHATSAPP_BUSINESS_ACCOUNT_ID = "1402797924469084";
+    ({ prisma } = await import("@/lib/db"));
+    inbound = await import("@/lib/whatsapp/inbound");
+    await prisma.$executeRawUnsafe('TRUNCATE "LeadFlow", "WaMessage", "WaChat", "Lead", "Activity", "Setting" CASCADE');
+    // these tests look at conversations with numbers that aren't clients, so the settings keep them
+    await (await import("@/lib/whatsapp/unassigned")).setUnknownMode("keep");
+  });
+  afterAll(() => {
+    for (const k of ["WHATSAPP_FAKE", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_BUSINESS_ACCOUNT_ID"]) {
+      if (env[k] === undefined) delete process.env[k];
+      else process.env[k] = env[k];
+    }
+  });
+
+  it("a client's message to our number is taken and noted; one to another number of the app is left alone", async () => {
+    const ours = change("messages", { metadata: { phone_number_id: "1024669384070249" }, contacts: [{ wa_id: "972501117001", profile: { name: "גלית" } }], messages: [{ from: "972501117001", id: "wamid.CO1", timestamp: ts(), type: "text", text: { body: "שלום" } }] });
+    const note = inbound.newNote();
+    expect(await inbound.takeDelivery(ours, note)).toBe(0);
+    expect(note).toMatchObject({ fields: ["messages"], messages: 1, skipped: [], errors: [] });
+    expect(await prisma.waMessage.count({ where: { waId: "wamid.CO1" } })).toBe(1);
+    expect((await prisma.waChat.findFirstOrThrow({ where: { phone: "+972501117001" } })).listed).toBe(true);
+
+    const other = change("messages", { metadata: { phone_number_id: "1517683844764395" }, messages: [{ from: "972501117002", id: "wamid.CO2", timestamp: ts(), type: "text", text: { body: "בדיקה" } }] });
+    const n2 = inbound.newNote();
+    await inbound.takeDelivery(other, n2);
+    expect(n2.skipped[0]).toContain("מספר אחר");
+    expect(await prisma.waMessage.count({ where: { waId: "wamid.CO2" } })).toBe(0);
+
+    // a client who hides the number: noted, not taken
+    const hidden = inbound.newNote();
+    await inbound.takeDelivery(change("messages", { metadata: { phone_number_id: "1024669384070249" }, messages: [{ id: "wamid.CO3", timestamp: ts(), type: "text", text: { body: "היי" } }] }), hidden);
+    expect(hidden.skipped).toEqual(["הודעה מלקוח שמסתיר את מספר הטלפון"]);
+  });
+
+  it("a message sent from the app on the phone joins the client's conversation as sent from the app, and stops the automatic messages", async () => {
+    const lead = await prisma.lead.create({ data: { name: "גלית לוי", phone: "+972501117010", source: "פייסבוק", status: "process" } });
+    await prisma.leadFlow.create({ data: { leadId: lead.id, kind: "noAnswer", startedAt: new Date(Date.now() - 3600_000), step: 1 } });
+    const note = inbound.newNote();
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117010", id: "wamid.EC1", timestamp: ts(), type: "text", text: { body: "היי גלית, מתי נוח לדבר?" } }] }), note);
+    expect(note.echoes).toBe(1);
+    const m = await prisma.waMessage.findUniqueOrThrow({ where: { waId: "wamid.EC1" } });
+    expect([m.direction, m.via, m.text, m.userId]).toEqual(["out", "app", "היי גלית, מתי נוח לדבר?", null]);
+    const chat = await prisma.waChat.findUniqueOrThrow({ where: { id: m.chatId } });
+    expect([chat.leadId, chat.listed, chat.unread, chat.lastInAt]).toEqual([lead.id, true, 0, null]);
+    expect((await prisma.activity.findFirstOrThrow({ where: { leadId: lead.id, kind: "wa" } })).auto).toBe("נשלח מאפליקציית וואטסאפ בטלפון");
+    expect((await prisma.leadFlow.findFirstOrThrow({ where: { leadId: lead.id } })).stopWhy).toBe("app");
+
+    // edited, then deleted in the app
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117010", id: "wamid.EC2", timestamp: ts(), type: "edit", edit: { original_message_id: "wamid.EC1", message: { type: "text", text: { body: "היי גלית, מתי נוח לך לדבר?" } } } }] }));
+    expect((await prisma.waMessage.findUniqueOrThrow({ where: { waId: "wamid.EC1" } })).text).toBe("היי גלית, מתי נוח לך לדבר?");
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117010", id: "wamid.EC3", timestamp: ts(), type: "revoke", revoke: { original_message_id: "wamid.EC1" } }] }));
+    expect((await prisma.waMessage.findUniqueOrThrow({ where: { waId: "wamid.EC1" } })).text).toBe("ההודעה נמחקה באפליקציה");
+
+    // to a number that is not a client: kept in a conversation under "לא משויכים", and no client is made
+    await inbound.takeDelivery(change("smb_message_echoes", { metadata: { phone_number_id: "1024669384070249" }, message_echoes: [{ from: "972534727008", to: "972501117099", id: "wamid.EC4", timestamp: ts(), type: "text", text: { body: "אני בדרך" } }] }));
+    expect(await prisma.lead.count({ where: { phone: "+972501117099" } })).toBe(0);
+    expect(await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501117099" } })).toMatchObject({ leadId: null, listed: true, unread: 0 });
+  });
+
+  it("Meta's word that it disconnected the number is kept, and the log keeps the last 30 deliveries", async () => {
+    await inbound.takeDelivery(change("account_update", { event: "PARTNER_REMOVED", reason: "PRIMARY_INACTIVITY" }));
+    const acc = (await prisma.setting.findUniqueOrThrow({ where: { key: inbound.ACCOUNT_KEY } })).value as { event: string; reason: string };
+    expect([acc.event, acc.reason]).toEqual(["PARTNER_REMOVED", "PRIMARY_INACTIVITY"]);
+    for (let i = 0; i < 32; i++) await inbound.logDelivery({ ...inbound.newNote(), statuses: i });
+    const log = (await prisma.setting.findUniqueOrThrow({ where: { key: inbound.HOOK_LOG_KEY } })).value as { statuses: number }[];
+    expect(log).toHaveLength(30);
+    expect(log[0].statuses).toBe(31);
+  });
+
+  it("deliveries with a signature that doesn't match are counted, writing at most once a minute", async () => {
+    const t0 = Date.now() + 30 * 86400_000;
+    const count = async () => ((await prisma.setting.findUnique({ where: { key: inbound.BAD_SIG_KEY } }))?.value as { count?: number } | undefined)?.count ?? 0;
+    const before = await count();
+    await inbound.noteBadSignature(t0);
+    expect(await count()).toBe(before + 1);
+    await inbound.noteBadSignature(t0 + 1_000);
+    await inbound.noteBadSignature(t0 + 2_000);
+    expect(await count()).toBe(before + 1);
+    await inbound.noteBadSignature(t0 + 61_000);
+    expect(await count()).toBe(before + 4);
+  });
+});
+
+d("conversations with numbers that aren't clients (לא משויכים), on a real database", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  let inbound: typeof import("@/lib/whatsapp/inbound");
+  let un: typeof import("@/lib/whatsapp/unassigned");
+  let crm: typeof import("@/lib/crm/service");
+  let undo: typeof import("@/lib/undo");
+  let views: typeof import("@/lib/crm/views");
+  let chatLib: typeof import("@/lib/whatsapp/chat");
+  type Me = import("@/lib/session").CurrentUser;
+  const person = (permissions: string[]) => ({ id: "u-un", name: "שירה בן דוד", firstName: "שירה", phone: null, email: "u-un@users.meitar.invalid", roleId: "", roleName: "", roleKey: null, permissions }) as unknown as Me;
+  const msg = (from: string, id: string, body: string, name = "DNA Group") => ({
+    object: "whatsapp_business_account",
+    entry: [{ changes: [{ field: "messages", value: { contacts: [{ wa_id: from, profile: { name } }], messages: [{ from, id, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body } }] } }] }],
+  });
+
+  beforeAll(async () => {
+    process.env.WHATSAPP_FAKE = "1";
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    inbound = await import("@/lib/whatsapp/inbound");
+    un = await import("@/lib/whatsapp/unassigned");
+    crm = await import("@/lib/crm/service");
+    undo = await import("@/lib/undo");
+    views = await import("@/lib/crm/views");
+    chatLib = await import("@/lib/whatsapp/chat");
+    await prisma.$executeRawUnsafe('TRUNCATE "LeadFlow", "WaMessage", "WaChat", "Lead", "Activity", "Task", "Meeting", "ActionLog" CASCADE');
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.upsert({ where: { id: "u-un" }, create: { id: "u-un", name: "שירה בן דוד", email: "u-un@users.meitar.invalid", roleId: role.id }, update: {} });
+  });
+
+  it("by default nothing from a number that isn't a client is saved: not its messages, not messages to it from the phone", async () => {
+    await prisma.setting.deleteMany({ where: { key: un.UNKNOWN_KEY } });
+    expect(await un.unknownMode()).toBe("drop");
+    const note = inbound.newNote();
+    await inbound.takeDelivery(msg("972501118090", "wamid.PV1", "אחי, מה קורה? הודעה פרטית", "קובי"), note);
+    expect(note.skipped).toEqual(["הודעה ממספר שאינו לקוח: לא נשמרה"]);
+    await inbound.takeDelivery({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "smb_message_echoes", value: { message_echoes: [{ from: "972534727008", to: "972501118090", id: "wamid.PV2", timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "סבבה, נדבר" } }] } }] }] });
+    expect(await prisma.waChat.count({ where: { phone: "+972501118090" } })).toBe(0);
+    expect(await prisma.waMessage.count({ where: { waId: { in: ["wamid.PV1", "wamid.PV2"] } } })).toBe(0);
+    // a client's message is saved as always
+    const client = await prisma.lead.create({ data: { name: "מיכל לוי", phone: "+972501118091", source: "פייסבוק" } });
+    await inbound.takeDelivery(msg("972501118091", "wamid.PV3", "שלום, אשמח לפרטים", "מיכל"));
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118091" } })).leadId).toBe(client.id);
+    // what was saved before can be deleted: only conversations with numbers that aren't clients
+    await un.setUnknownMode("keep");
+    await inbound.takeDelivery(msg("972501118092", "wamid.PV4", "הודעה פרטית נוספת", "דני"));
+    const priv = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118092" } });
+    expect(await un.deleteUnassignedChats([priv.id, (await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118091" } })).id])).toBe(1);
+    expect(await prisma.waChat.count({ where: { phone: "+972501118092" } })).toBe(0);
+    expect(await prisma.waMessage.count({ where: { waId: "wamid.PV4" } })).toBe(0);
+    expect(await prisma.waChat.count({ where: { phone: "+972501118091" } })).toBe(1);
+    await prisma.lead.delete({ where: { id: client.id } });
+    await prisma.waChat.deleteMany({ where: { phone: "+972501118091" } });
+  });
+
+  it("a message from an unknown number stays a conversation (when kept), seen only by who may; a client's message goes to the card as before", async () => {
+    await un.setUnknownMode("keep");
+    await inbound.takeDelivery(msg("972501118001", "wamid.UN1", "שלום, מדברים מ-DNA Group"));
+    expect(await prisma.lead.count({ where: { phone: "+972501118001" } })).toBe(0);
+    const chat = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118001" } });
+    expect(chat).toMatchObject({ leadId: null, listed: true, unread: 1, profileName: "DNA Group" });
+    expect(await prisma.activity.count()).toBe(0);
+
+    // who sees it: with the permission, yes; seeing every client is not enough
+    const sees = async (p: string[]) => (await prisma.waChat.count({ where: { AND: [{ id: chat.id }, views.chatScope(person(p))] } })) === 1;
+    expect(await sees(["leads.view_all", "whatsapp.chat"])).toBe(false);
+    expect(await sees(["leads.view_all", "whatsapp.chat", "whatsapp.unassigned"])).toBe(true);
+    expect(await sees(["whatsapp.chat", "whatsapp.unassigned"])).toBe(true);
+
+    // a client of the system writes: into the card, as before
+    const lead = await prisma.lead.create({ data: { name: "גלעד אור", phone: "+972501118002", source: "פייסבוק", ownerId: "u-un" } });
+    await inbound.takeDelivery(msg("972501118002", "wamid.UN2", "היי, אפשר פרטים?", "גלעד"));
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118002" } })).leadId).toBe(lead.id);
+    expect(await prisma.activity.count({ where: { leadId: lead.id, kind: "wa", direction: "in" } })).toBe(1);
+    // an agent sees their own client's conversation, and not the unknown number's
+    const agent = ["whatsapp.chat"];
+    expect(await prisma.waChat.count({ where: { AND: [{ phone: { in: ["+972501118001", "+972501118002"] } }, views.chatScope(person(agent))] } })).toBe(1);
+  });
+
+  it("adding as a client: a card from WhatsApp, assigned by the rules, the conversation on it; and it can be undone", async () => {
+    const chat = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118001" } });
+    const { result, undoId } = await undo.withUndo("u-un", "הוספת שיחה מוואטסאפ כליד", (tx, rec) => un.addChatAsLead(tx, rec, chat.id, { id: "u-un", name: "שירה בן דוד" }));
+    expect(result).toMatchObject({ name: "DNA Group", created: true, optOut: false });
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { id: result.leadId } });
+    expect(lead).toMatchObject({ phone: "+972501118001", source: "וואטסאפ", createdById: "u-un" });
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { id: chat.id } })).leadId).toBe(lead.id);
+    const wa = await prisma.activity.findMany({ where: { leadId: lead.id, kind: "wa" } });
+    expect(wa.map((a) => a.text)).toEqual(["שלום, מדברים מ-DNA Group"]);
+    // the card's own first line says a person added it
+    expect(await prisma.activity.count({ where: { leadId: lead.id, kind: "in", text: { contains: "נוסף ידנית" } } })).toBe(1);
+
+    // undone: no card, and the conversation waits under "לא משויכים" again
+    expect(undoId).toBeTruthy();
+    expect(await undo.undo("u-un", undoId!)).toMatchObject({ ok: true });
+    expect(await prisma.lead.count({ where: { phone: "+972501118001" } })).toBe(0);
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { id: chat.id } })).leadId).toBe(null);
+    expect(await prisma.waMessage.count({ where: { chatId: chat.id } })).toBe(1);
+  });
+
+  it("a number that becomes a client some other way takes its waiting conversation along", async () => {
+    await inbound.takeDelivery(msg("972501118003", "wamid.UN3", "ראיתי את המודעה", "יעל"));
+    const chat = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118003" } });
+    expect(chat.leadId).toBe(null);
+    // the same person leaves details in a Facebook form
+    const made = await prisma.$transaction((tx) => crm.createOrMergeLead(tx, new undo.Recorder(tx), { name: "יעל מזרחי", phone: "+972501118003", source: "פייסבוק", owner: null }, null));
+    expect((await prisma.waChat.findUniqueOrThrow({ where: { id: chat.id } })).leadId).toBe(made.leadId);
+    // and adding a conversation whose number is already a client links it to that card
+    await inbound.takeDelivery(msg("972501118004", "wamid.UN4", "שלום", "רון"));
+    const c4 = await prisma.waChat.findUniqueOrThrow({ where: { phone: "+972501118004" } });
+    const ron = await prisma.lead.create({ data: { name: "רון כץ", phone: "+972501118004", source: "אתר" } });
+    const linked = await prisma.$transaction((tx) => un.addChatAsLead(tx, new undo.Recorder(tx), c4.id, { id: "u-un", name: "שירה בן דוד" }));
+    expect(linked).toMatchObject({ leadId: ron.id, created: false, name: "רון כץ" });
+    expect(await prisma.lead.count({ where: { phone: "+972501118004" } })).toBe(1);
+  });
+
+  it("the cards WhatsApp opened by itself are listed, and removed only when chosen: the conversation stays", async () => {
+    // as before the change: a message opened a card with no one behind it, and its conversation in the same moment
+    const old = await prisma.$transaction((tx) => crm.createOrMergeLead(tx, new undo.Recorder(tx), { name: "סוכנות נסיעות", phone: "+972501118010", source: "וואטסאפ", owner: null }, null));
+    const oldChat = await chatLib.chatFor("+972501118010", old.leadId);
+    await prisma.waMessage.create({ data: { chatId: oldChat.id, direction: "in", kind: "text", text: "הצעה לשיתוף פעולה", status: "RECEIVED" } });
+    await prisma.meeting.create({ data: { leadId: old.leadId, startAt: new Date(Date.now() + 86_400_000), place: "במשרד", status: "set" } });
+    // a person who added a client from WhatsApp by hand, and a client whose conversation began long after the card
+    const byHand = await prisma.$transaction((tx) => crm.createOrMergeLead(tx, new undo.Recorder(tx), { name: "ידני", phone: "+972501118011", source: "וואטסאפ", owner: null }, { id: "u-un", name: "שירה בן דוד" }));
+    await chatLib.chatFor("+972501118011", byHand.leadId);
+    const later = await prisma.$transaction((tx) => crm.createOrMergeLead(tx, new undo.Recorder(tx), { name: "מאוחר", phone: "+972501118012", source: "וואטסאפ", owner: null }, null));
+    await prisma.lead.update({ where: { id: later.leadId }, data: { createdAt: new Date(Date.now() - 3 * 86_400_000) } });
+    await chatLib.chatFor("+972501118012", later.leadId);
+
+    const list = await un.autoMadeLeads();
+    expect(list.map((l) => l.id)).toEqual([old.leadId]);
+    expect(list[0]).toMatchObject({ name: "סוכנות נסיעות", phone: "+972501118010", work: ["פגישה"] });
+
+    // only what is on the list goes, whatever else is asked; here its conversation stays
+    const gone = await un.removeAutoLeads([old.leadId, byHand.leadId, "nonexistent-id"], { chats: false });
+    expect(gone).toEqual([{ id: old.leadId, name: "סוכנות נסיעות" }]);
+    expect(await prisma.lead.count({ where: { id: { in: [old.leadId, byHand.leadId] } } })).toBe(1);
+    const back = await prisma.waChat.findUniqueOrThrow({ where: { id: oldChat.id } });
+    expect(back.leadId).toBe(null);
+    expect(await prisma.waMessage.count({ where: { chatId: oldChat.id } })).toBe(1);
+    // its meeting stays in the meetings list, under the client's name
+    expect(await prisma.meeting.findFirstOrThrow({ where: { clientName: "סוכנות נסיעות" } })).toMatchObject({ leadId: null, place: "במשרד" });
+
+    // removing with the conversation: the card and its messages are gone from the system
+    const again = await prisma.$transaction((tx) => crm.createOrMergeLead(tx, new undo.Recorder(tx), { name: "חבר פרטי", phone: "+972501118013", source: "וואטסאפ", owner: null }, null));
+    const againChat = await chatLib.chatFor("+972501118013", again.leadId);
+    await prisma.waMessage.create({ data: { chatId: againChat.id, direction: "in", kind: "text", text: "פרטי", status: "RECEIVED" } });
+    expect(await un.removeAutoLeads([again.leadId], { chats: true })).toEqual([{ id: again.leadId, name: "חבר פרטי" }]);
+    expect(await prisma.waChat.count({ where: { id: againChat.id } })).toBe(0);
+    expect(await prisma.waMessage.count({ where: { chatId: againChat.id } })).toBe(0);
   });
 });

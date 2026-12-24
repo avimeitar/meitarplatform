@@ -16,6 +16,8 @@ export const PERMISSIONS = {
   "whatsapp.chat": { group: "וואטסאפ", label: "לראות את השיחות במספר העסקי ולענות ללקוחות" },
   "whatsapp.send": { group: "וואטסאפ", label: "לשלוח דיוורים מהמספר העסקי לכמה לקוחות יחד" },
   "whatsapp.templates": { group: "וואטסאפ", label: "לנסח תבניות וואטסאפ ולהגיש אותן לאישור Meta" },
+  "whatsapp.unassigned": { group: "וואטסאפ", label: "לראות שיחות ממספרים שאינם לקוחות (״לא משויכים״)" },
+  "whatsapp.add_lead": { group: "וואטסאפ", label: "להוסיף כלקוח שיחה ממספר שאינו לקוח" },
   "projects.manage": { group: "הגדרות", label: "להוסיף ולערוך פרויקטים" },
   "lists.manage": { group: "הגדרות", label: "לערוך רשימות: מקורות הגעה, סיבות ל״לא רלוונטי״, שמות סטטוסים, ומי נפגש עם הלקוחות" },
   "settings.manage": { group: "הגדרות", label: "חיבורים ומפתחות לקליטת לידים" },

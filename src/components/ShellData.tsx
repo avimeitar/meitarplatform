@@ -17,6 +17,8 @@ const DEFAULT_LISTS: ClientLists = {
   meeting: Object.fromEntries(MEETING_STATE_ORDER.map((s) => [s, MEETING_STATES[s].l])) as ClientLists["meeting"],
   task: Object.fromEntries(TASK_STATE_ORDER.map((s) => [s, TASK_STATES[s].l])) as ClientLists["task"],
   messages: DEFAULT_TEMPLATES,
+  leadExtra: [],
+  meetingExtra: [],
 };
 
 const Ctx = createContext<ShellData>({ meId: "", meName: "", appUrl: "", people: [], meetingHost: null, lists: DEFAULT_LISTS });
