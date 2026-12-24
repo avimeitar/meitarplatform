@@ -15,7 +15,8 @@ import { WaHead } from "../WaHead";
 import { fmt } from "../ui";
 import { ConnButtons, FakeIncoming, RulesForm, SetupValues } from "./ConnTools";
 import { AutoLeads } from "./AutoLeads";
-import { autoMadeLeads } from "@/lib/whatsapp/unassigned";
+import { DeleteAllUnassigned, UnknownMode } from "./Unknown";
+import { autoMadeLeads, unknownMode } from "@/lib/whatsapp/unassigned";
 import { formatPhone } from "@/lib/phone";
 import { fD, fT } from "@/lib/crm/dates";
 
@@ -66,7 +67,7 @@ export default async function WhatsAppConnectPage() {
   const stored = await phoneState();
   // the first time the number is connected, ask Meta about it at once; after that, "בדיקת החיבור" asks again
   const phone = cfg && !stored.at ? await refreshPhone(cfg) : stored;
-  const [hook, rules, roles, tpl, ownerId, logRow, accountRow, lastIn, badRow, autoLeads] = await Promise.all([
+  const [hook, rules, roles, tpl, ownerId, logRow, accountRow, lastIn, badRow, autoLeads, mode, savedUnknown] = await Promise.all([
     prisma.setting.findUnique({ where: { key: HOOK_KEY } }),
     getRules(),
     prisma.role.findMany({ orderBy: { name: "asc" }, select: { name: true, locked: true, permissions: true, key: true } }),
@@ -77,6 +78,8 @@ export default async function WhatsAppConnectPage() {
     prisma.waMessage.findFirst({ where: { direction: "in" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
     prisma.setting.findUnique({ where: { key: BAD_SIG_KEY } }),
     can(u, "leads.delete") ? autoMadeLeads() : [],
+    unknownMode(),
+    prisma.waChat.count({ where: { leadId: null, messages: { some: {} } } }),
   ]);
   // deliveries turned away for a signature that didn't match, in the last week
   const bad = badRow?.value as { count?: number; at?: string } | undefined;
@@ -242,8 +245,21 @@ export default async function WhatsAppConnectPage() {
 
         <div className="panel">
           <h2>הודעה ממספר שאינו לקוח</h2>
+          {settings && <UnknownMode mode={mode} />}
+          {savedUnknown > 0 && (
+            <>
+              <p className="warn-line bc-small">
+                <Icon name="alert" />
+                <span>
+                  {savedUnknown === 1 ? "שמורה במערכת שיחה אחת" : `שמורות במערכת ${savedUnknown} שיחות`} ממספרים שאינם לקוחות, תחת ״לא משויכים״. אם הן פרטיות, אפשר למחוק אותן מהמערכת. בוואטסאפ בטלפון הן נשארות.
+                </span>
+              </p>
+              {settings && <DeleteAllUnassigned count={savedUnknown} />}
+            </>
+          )}
           <p className="conn-p">
-            נשמרת כשיחה במסך וואטסאפ, תחת ״לא משויכים״, בלי כרטיס לקוח, בלי שיוך ובלי התראה. מי שרשאי לוחץ בשיחה ״הוספה כליד״: נפתח כרטיס לקוח עם השם מוואטסאפ ומקור ״וואטסאפ״, השיחה וההודעות הקודמות עוברות אליו, והוא משויך למי שמקבל לקוחות חדשים (כרגע: {owner?.name ?? "חלוקה אוטומטית בין הסוכנים"}
+            {mode === "drop" ? "כרגע הודעות כאלה לא נשמרות במערכת, ונשארות רק בוואטסאפ בטלפון. " : "כרגע הודעות כאלה נשמרות כשיחה תחת ״לא משויכים״, בלי כרטיס לקוח, בלי שיוך ובלי התראה. "}
+            בשיחה שמורה, ״הוספה כליד״ פותח כרטיס לקוח עם השם מוואטסאפ ומקור ״וואטסאפ״, השיחה עוברת אליו, והוא משויך למי שמקבל לקוחות חדשים (כרגע: {owner?.name ?? "חלוקה אוטומטית בין הסוכנים"}
             {settings && (
               <>
                 , אפשר לשנות ב
@@ -338,7 +354,7 @@ export default async function WhatsAppConnectPage() {
         {cfg?.fake && can(u, "whatsapp.chat") && (
           <div className="panel conn-wide">
             <h2>מצב בדיקה: הודעה נכנסת</h2>
-            <p className="muted bc-small">הודעה כאילו לקוח שלח אותה למספר העסקי, כדי לנסות את מסך השיחות. מספר שאינו במערכת נשמר כשיחה תחת ״לא משויכים״.</p>
+            <p className="muted bc-small">הודעה כאילו לקוח שלח אותה למספר העסקי, כדי לנסות את מסך השיחות. מספר שאינו לקוח נשמר רק כשההגדרה ״הודעה ממספר שאינו לקוח״ שומרת הודעות כאלה.</p>
             <FakeIncoming />
           </div>
         )}

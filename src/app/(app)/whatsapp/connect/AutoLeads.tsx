@@ -17,6 +17,8 @@ export function AutoLeads({ rows }: { rows: AutoLeadRow[] }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  // a card opened by a private conversation goes with its conversation
+  const [chats, setChats] = useState(true);
   const untouched = rows.filter((r) => !r.work.length).map((r) => r.id);
   const pickedWork = rows.filter((r) => picked.has(r.id) && r.work.length).length;
   const toggle = (id: string) =>
@@ -29,7 +31,7 @@ export function AutoLeads({ rows }: { rows: AutoLeadRow[] }) {
 
   async function remove() {
     setBusy(true);
-    const r = await runner(removeAutoLeadsAction([...picked]));
+    const r = await runner(removeAutoLeadsAction([...picked], chats));
     setBusy(false);
     if (r.ok) {
       setPicked(new Set());
@@ -87,11 +89,16 @@ export function AutoLeads({ rows }: { rows: AutoLeadRow[] }) {
       {asking && picked.size > 0 && (
         <div className="confirm-box" role="alertdialog" aria-label="אישור הסרה">
           <p>
-            {picked.size === 1
-              ? "הכרטיס שנבחר יוסר, כולל מה שנרשם בו. השיחה שלו תישאר בוואטסאפ, תחת ״לא משויכים״, ואפשר יהיה להוסיף אותה כליד שוב."
-              : `${picked.size} הכרטיסים שנבחרו יוסרו, כולל מה שנרשם בהם. השיחות שלהם יישארו בוואטסאפ, תחת ״לא משויכים״, ואפשר יהיה להוסיף אותן כליד שוב.`}
+            {picked.size === 1 ? "הכרטיס שנבחר יוסר, כולל מה שנרשם בו." : `${picked.size} הכרטיסים שנבחרו יוסרו, כולל מה שנרשם בהם.`}
             {pickedWork > 0 && <b> {picked.size === 1 ? "בכרטיס הזה" : pickedWork === 1 ? "באחד מהם" : `ב-${pickedWork} מהם`} כבר נעשתה עבודה, והיא תימחק.</b>} אי אפשר לבטל את ההסרה.
           </p>
+          <label className="confirm-check">
+            <input type="checkbox" checked={chats} onChange={(e) => setChats(e.target.checked)} />
+            <span>
+              למחוק גם את השיחות בוואטסאפ מהמערכת (בטלפון הן נשארות).{" "}
+              {chats ? "" : picked.size === 1 ? "אחרת השיחה תישאר תחת ״לא משויכים״." : "אחרת השיחות יישארו תחת ״לא משויכים״."}
+            </span>
+          </label>
           <div className="row-end">
             <button type="button" className="btn" disabled={busy} onClick={() => setAsking(false)}>
               ביטול

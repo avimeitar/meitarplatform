@@ -10,6 +10,27 @@ import { isOptOutText } from "./rules";
 
 type By = { id: string; name: string };
 
+/**
+ * What happens to a message from a number that isn't a client. The business number may also be someone's private
+ * WhatsApp (it works in the phone app too), so by default such messages are not saved at all: they stay only in the
+ * app on the phone. Keeping them under "לא משויכים", to add leads from them, is a choice on the settings screen.
+ */
+export const UNKNOWN_KEY = "whatsapp.unknownNumbers";
+export type UnknownMode = "drop" | "keep";
+export async function unknownMode(): Promise<UnknownMode> {
+  const row = await prisma.setting.findUnique({ where: { key: UNKNOWN_KEY } });
+  return row?.value === "keep" ? "keep" : "drop";
+}
+export async function setUnknownMode(mode: UnknownMode): Promise<void> {
+  await prisma.setting.upsert({ where: { key: UNKNOWN_KEY }, create: { key: UNKNOWN_KEY, value: mode }, update: { value: mode } });
+}
+
+/** Deletes conversations with numbers that aren't clients, with all their messages: the chosen ones, or all of them. A client's conversation is never deleted here. */
+export async function deleteUnassignedChats(ids?: string[]): Promise<number> {
+  const r = await prisma.waChat.deleteMany({ where: { leadId: null, ...(ids ? { id: { in: ids } } : {}) } });
+  return r.count;
+}
+
 /** At most this many earlier messages go onto the card when a conversation becomes a client. */
 const BACKFILL = 500;
 
@@ -122,9 +143,9 @@ export async function autoMadeLeads(): Promise<AutoLead[]> {
 
 /**
  * Removes cards WhatsApp opened by itself. Only those cards: anything else in the list is ignored. Their conversations
- * stay, under "לא משויכים", and their meetings stay in the meetings list under the client's name.
+ * are deleted with them, or stay under "לא משויכים"; their meetings stay in the meetings list under the client's name.
  */
-export async function removeAutoLeads(ids: string[]): Promise<{ id: string; name: string }[]> {
+export async function removeAutoLeads(ids: string[], opts: { chats?: boolean } = {}): Promise<{ id: string; name: string }[]> {
   const allowed = new Map((await autoMadeLeads()).map((l) => [l.id, l]));
   const pick = [...new Set(ids)].filter((id) => allowed.has(id));
   const gone: { id: string; name: string }[] = [];
@@ -133,6 +154,8 @@ export async function removeAutoLeads(ids: string[]): Promise<{ id: string; name
     await prisma.$transaction([
       prisma.meeting.updateMany({ where: { leadId: id, clientName: null }, data: { clientName: l.name } }),
       prisma.lead.delete({ where: { id } }),
+      // and its conversation too, when it was a private one
+      ...(opts.chats ? [prisma.waChat.deleteMany({ where: { phone: l.phone, leadId: null } })] : []),
     ]);
     gone.push({ id, name: l.name });
   }

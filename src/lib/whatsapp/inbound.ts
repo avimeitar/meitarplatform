@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { normalizePhone } from "@/lib/phone";
 import { sendToUser } from "@/lib/push";
 import { stopFlow } from "@/lib/flows";
+import { unknownMode } from "./unassigned";
 import { takeAct } from "./acts";
 import { apiSendText } from "./api";
 import { waConfig } from "./config";
@@ -113,7 +114,7 @@ type Echo = {
  * together). It joins the conversation as sent from the app, and counts as the client's last activity. A number that
  * is not a client gets a conversation of its own, under "לא משויכים", and no client card.
  */
-async function takeEcho(e: Echo): Promise<void> {
+async function takeEcho(e: Echo): Promise<"dropped" | void> {
   if (!e?.id) return;
   if (await prisma.waMessage.findUnique({ where: { waId: e.id }, select: { id: true } })) return;
   // deleted or edited in the app: the message as it is now
@@ -132,6 +133,8 @@ async function takeEcho(e: Echo): Promise<void> {
   const at = e.timestamp && /^\d+$/.test(e.timestamp) ? new Date(Number(e.timestamp) * 1000) : new Date();
   const r = readMessage({ ...e, from: digits } as InMessage);
   const lead = await prisma.lead.findUnique({ where: { phone }, select: { id: true } });
+  // to a number that isn't a client: a private message, not saved (unless the settings keep such conversations)
+  if (!lead && (await unknownMode()) === "drop") return "dropped";
   const chat = await chatFor(phone, lead?.id ?? null);
   try {
     await prisma.waMessage.create({
@@ -152,16 +155,17 @@ async function takeEcho(e: Echo): Promise<void> {
 
 /**
  * One message to the business number. From a client it goes into the client's conversation and card. A number that
- * isn't a client stays a conversation of its own, under "לא משויכים": no client card, no client manager and no alert,
- * until someone adds it as a client.
+ * isn't a client is not saved at all (the number may be someone's private WhatsApp too), unless the settings keep such
+ * messages: then it stays a conversation of its own under "לא משויכים", with no card, client manager or alert.
  */
-async function takeMessage(m: InMessage, profileName: string | null): Promise<void> {
+async function takeMessage(m: InMessage, profileName: string | null): Promise<"dropped" | void> {
   if (!m?.id || !m.from) return;
   if (await prisma.waMessage.findUnique({ where: { waId: m.id }, select: { id: true } })) return;
   const phone = normalizePhone(`+${m.from.replace(/\D/g, "")}`) ?? `+${m.from.replace(/\D/g, "")}`;
   const at = m.timestamp && /^\d+$/.test(m.timestamp) ? new Date(Number(m.timestamp) * 1000) : new Date();
   const r = readMessage(m);
   const lead = await prisma.lead.findUnique({ where: { phone }, select: { id: true, ownerId: true, name: true } });
+  if (!lead && (await unknownMode()) === "drop") return "dropped";
   const chat = await chatFor(phone, lead?.id ?? null);
   try {
     await prisma.waMessage.create({
@@ -348,12 +352,16 @@ export async function takeDelivery(body: unknown, note: DeliveryNote = newNote()
           }
           note.messages++;
           const name = contacts.find((x) => x.wa_id === m.from)?.profile?.name ?? contacts[0]?.profile?.name ?? null;
-          await safely("message", () => takeMessage(m, name));
+          await safely("message", async () => {
+            if ((await takeMessage(m, name)) === "dropped") note.skipped.push("הודעה ממספר שאינו לקוח: לא נשמרה");
+          });
         }
       } else if (c?.field === "smb_message_echoes") {
         for (const m of (Array.isArray(v.message_echoes) ? v.message_echoes : []) as Echo[]) {
           note.echoes++;
-          await safely("message from the app", () => takeEcho(m));
+          await safely("message from the app", async () => {
+            if ((await takeEcho(m)) === "dropped") note.skipped.push("הודעה מהטלפון למספר שאינו לקוח: לא נשמרה");
+          });
         }
       } else if (c?.field === "account_update") {
         await safely("account update", async () => {

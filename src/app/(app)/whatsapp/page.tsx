@@ -12,7 +12,8 @@ import { chatFor, windowEnds, windowOpen } from "@/lib/whatsapp/chat";
 import { fD, fT } from "@/lib/crm/dates";
 import { fieldsOf, leadValues, parseButtons } from "@/lib/whatsapp/templates";
 import { Composer, LiveRefresh, MsgScroller, type ComposerTemplate } from "./Chat";
-import { AddLeadButton } from "./AddLeadButton";
+import { AddLeadButton, DeleteChatButton } from "./AddLeadButton";
+import { unknownMode } from "@/lib/whatsapp/unassigned";
 import { NewBroadcastButton } from "./NewBroadcastButton";
 import { WaHead } from "./WaHead";
 import { dayTitle, initials, listTime, sameDay, tone, Ticks } from "./ui";
@@ -50,7 +51,7 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
     const digits = q.replace(/\D/g, "").replace(/^0/, "");
     where.push({ OR: [{ lead: { name: { contains: q, mode: "insensitive" } } }, { profileName: { contains: q, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : [])] });
   }
-  const [chats, unreadCount, noneCount] = await Promise.all([
+  const [chats, unreadCount, noneCount, noneTotal, mode] = await Promise.all([
     prisma.waChat.findMany({
       where: { AND: where },
       orderBy: { lastAt: "desc" },
@@ -62,7 +63,11 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
     }),
     prisma.waChat.count({ where: { AND: [{ listed: true, unread: { gt: 0 } }, chatScope(u)] } }),
     unassigned ? prisma.waChat.count({ where: { listed: true, unread: { gt: 0 }, leadId: null } }) : 0,
+    unassigned ? prisma.waChat.count({ where: { listed: true, leadId: null } }) : 0,
+    unknownMode(),
   ]);
+  // the tab shows while there are such conversations, or while the settings keep them
+  const noneTab = unassigned && (mode === "keep" || noneTotal > 0 || f === "none");
 
   const chat = sp.c
     ? await prisma.waChat.findFirst({
@@ -107,7 +112,7 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
               <Link className={f === "mine" ? "on" : ""} href={keep({ f: "mine" })}>
                 הלקוחות שלי
               </Link>
-              {unassigned && (
+              {noneTab && (
                 <Link className={f === "none" ? "on" : ""} href={keep({ f: "none" })} title="שיחות ממספרים שאינם לקוחות">
                   לא משויכים {noneCount > 0 && <span className="wa-un">{noneCount}</span>}
                 </Link>
@@ -146,7 +151,9 @@ export default async function InboxPage({ searchParams }: { searchParams: SP }) 
                   : f === "unread"
                     ? "אין הודעות שלא נקראו."
                     : f === "none"
-                      ? "אין שיחות ממספרים שאינם לקוחות. הודעה ממספר שלא קיים במערכת תחכה כאן עד שמישהו יוסיף אותה כליד."
+                      ? mode === "keep"
+                        ? "אין שיחות ממספרים שאינם לקוחות. הודעה ממספר שלא קיים במערכת תחכה כאן עד שמישהו יוסיף אותה כליד."
+                        : "אין שיחות ממספרים שאינם לקוחות. הודעות ממספרים כאלה לא נשמרות במערכת, ונשארות רק בוואטסאפ בטלפון."
                       : "עוד אין שיחות. כשלקוח יכתוב למספר העסקי, השיחה תופיע כאן."}
               </li>
             )}
@@ -221,11 +228,10 @@ async function ChatView({ chat, u, now, back }: { chat: ChatFull; u: Awaited<Ret
             </Link>
           </div>
         ) : (
-          can(u, "whatsapp.add_lead") && (
-            <div className="wa-head-end">
-              <AddLeadButton chatId={chat.id} existing={sameNumber?.name ?? null} />
-            </div>
-          )
+          <div className="wa-head-end">
+            {can(u, "whatsapp.add_lead") && <AddLeadButton chatId={chat.id} existing={sameNumber?.name ?? null} />}
+            <DeleteChatButton chatId={chat.id} />
+          </div>
         )}
       </div>
       <MsgScroller count={msgs.length} unread={chat.unread} chatId={chat.id}>
