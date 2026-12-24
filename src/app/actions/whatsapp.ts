@@ -245,16 +245,25 @@ export async function deleteTemplateAction(templateId: string): Promise<ActionRe
 export async function addReadyTemplatesAction(auto: string = "noAnswer"): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("whatsapp.templates");
-    const keys = READY_FOR[auto];
-    if (!keys || !isAutoKey(auto)) throw new ActionError("אין תבניות מוכנות לאוטומציה הזו");
-    const r = await addReadyTemplates(by(u), keys);
-    // the automation takes them where none was chosen yet (it stays off until someone turns it on)
-    if (isManagement(u)) {
-      const s = (await getAutoConfig())[auto];
-      const ids = keys.map((k) => r.ids[k] ?? null);
-      const templateId = s.templateId ?? ids[0];
-      const steps = s.steps.length ? s.steps.map((x, i) => (i === 0 ? templateId : (x ?? ids[i] ?? null))) : undefined;
-      if (templateId !== s.templateId || (steps && steps.some((x, i) => x !== s.steps[i]))) await setAuto(auto, { on: s.on, templateId, steps });
+    // "all": every automation's ready-made templates at once
+    const autos = auto === "all" ? Object.keys(READY_FOR) : [auto];
+    if (autos.some((a) => !READY_FOR[a] || !isAutoKey(a))) throw new ActionError("אין תבניות מוכנות לאוטומציה הזו");
+    const r = { created: 0, submitted: 0, problems: [] as string[] };
+    for (const a of autos) {
+      if (!isAutoKey(a)) continue;
+      const keys = READY_FOR[a]!;
+      const one = await addReadyTemplates(by(u), keys);
+      r.created += one.created;
+      r.submitted += one.submitted;
+      r.problems.push(...one.problems);
+      // the automation takes them where none was chosen yet (it stays off until someone turns it on)
+      if (isManagement(u)) {
+        const s = (await getAutoConfig())[a];
+        const ids = keys.map((k) => one.ids[k] ?? null);
+        const templateId = s.templateId ?? ids[0];
+        const steps = s.steps.length ? s.steps.map((x, i) => (i === 0 ? templateId : (x ?? ids[i] ?? null))) : undefined;
+        if (templateId !== s.templateId || (steps && steps.some((x, i) => x !== s.steps[i]))) await setAuto(a, { on: s.on, templateId, steps });
+      }
     }
     await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.ready_templates", meta: { auto, created: r.created, submitted: r.submitted }, ip: await requestIp() });
     refresh();
