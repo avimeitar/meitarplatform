@@ -433,12 +433,75 @@ function MeetingRow({ m, lead, canEdit }: { m: MeetingItem; lead: SheetLead; can
   );
 }
 
+/** Name, phone and email, changed by whoever works with the client. Saved together; the card's history says what changed. */
+function EditContact({ lead, onClose }: { lead: LeadCardData; onClose: () => void }) {
+  const runner = useRunner();
+  const parts = lead.name.trim().split(/\s+/);
+  const [first, setFirst] = useState(parts[0] ?? "");
+  const [last, setLast] = useState(parts.slice(1).join(" "));
+  const [phone, setPhone] = useState(lead.phone);
+  const [email, setEmail] = useState(lead.email ?? "");
+  const [err, setErr] = useState<{ field?: string; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const name = `${first.trim()} ${last.trim()}`.trim();
+    if (first.trim().length < 2 && name.length < 2) return setErr({ field: "name", text: "צריך שם" });
+    setBusy(true);
+    setErr(null);
+    const r = await runner(updateLeadAction(lead.id, { name, phone, email: email.trim() }));
+    setBusy(false);
+    if (r.ok) onClose();
+    else setErr({ field: r.field, text: r.error });
+  }
+  return (
+    <form className="edit-contact" onSubmit={save}>
+      <label className="fld">
+        <span>שם פרטי</span>
+        <input value={first} onChange={(e) => setFirst(e.target.value)} autoFocus aria-invalid={err?.field === "name"} />
+      </label>
+      <label className="fld">
+        <span>שם משפחה</span>
+        <input value={last} onChange={(e) => setLast(e.target.value)} />
+      </label>
+      <label className="fld">
+        <span>טלפון</span>
+        <input className="ltr" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} aria-invalid={err?.field === "phone"} />
+      </label>
+      <label className="fld">
+        <span>אימייל</span>
+        <input className="ltr" type="email" value={email} onChange={(e) => setEmail(e.target.value)} aria-invalid={err?.field === "email"} />
+      </label>
+      {err && <p className="form-error">{err.text}</p>}
+      <div className="row-btns">
+        <button type="submit" className="btn primary" disabled={busy}>
+          {busy ? "שומרים…" : "שמירת הפרטים"}
+        </button>
+        <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          ביטול
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function Details({ lead, projects, people, perms }: { lead: LeadCardData; projects: { id: string; name: string }[]; people: { id: string; name: string }[]; perms: { edit: boolean; assign: boolean } }) {
   const runner = useRunner();
   const created = new Date(lead.createdAt);
+  const [editing, setEditing] = useState(false);
   return (
     <div className="panel">
-      <h2 className="h-sm">פרטי הלקוח</h2>
+      <div className="panel-head">
+        <h2 className="h-sm">פרטי הלקוח</h2>
+        {perms.edit && !editing && (
+          <button type="button" className="btn sm" onClick={() => setEditing(true)}>
+            <Icon name="note" />
+            עריכת פרטים
+          </button>
+        )}
+      </div>
+      {editing && <EditContact lead={lead} onClose={() => setEditing(false)} />}
       <dl className="kv">
         <dt>טלפון</dt>
         <dd>
