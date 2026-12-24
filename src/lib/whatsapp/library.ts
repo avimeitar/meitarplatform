@@ -5,7 +5,7 @@ import { apiCreateTemplate, apiDeleteTemplate, apiEditTemplate, apiListTemplates
 import { waConfig, WaUserError } from "./config";
 import { requireConfig } from "./chat";
 import { waErrorInfo } from "./errors";
-import { READY, type ReadyKey } from "./ready";
+import { freshLinks, READY, type ReadyKey } from "./ready";
 import { checkTemplate, cleanContent, fromMeta, metaPayload, newTemplateName, rejectionText } from "./templates";
 
 type By = { id: string; name: string };
@@ -111,10 +111,11 @@ export async function syncTemplates(): Promise<{ added: number; changed: number 
  * Adds the ready-made templates that are missing (found by their name in the system), and, when the number is
  * connected, submits the drafts among them to Meta as they stand (a draft someone already reworded keeps its words).
  */
-export async function addReadyTemplates(by: By, keys: ReadyKey[]): Promise<{ ids: Partial<Record<ReadyKey, string>>; created: number; submitted: number; problems: string[] }> {
+export async function addReadyTemplates(by: By, keys: ReadyKey[]): Promise<{ ids: Partial<Record<ReadyKey, string>>; created: number; submitted: number; updated: number; problems: string[] }> {
   const ids: Partial<Record<ReadyKey, string>> = {};
   const problems: string[] = [];
   let created = 0;
+  let updated = 0;
   let submitted = 0;
   const connected = !!waConfig();
   for (const k of keys) {
@@ -127,6 +128,24 @@ export async function addReadyTemplates(by: By, keys: ReadyKey[]): Promise<{ ids
       created++;
     }
     ids[k] = row.id;
+    // an old Waze link: a draft takes the new one; one Meta already has is submitted again with it
+    const links = freshLinks(row.buttons);
+    if (links) {
+      if (row.status === "DRAFT") {
+        row = await prisma.waTemplate.update({ where: { id: row.id }, data: { buttons: links as never } });
+        updated++;
+      }
+      else if (row.status === "PENDING") problems.push(`${row.title}: Meta בודקת אותה עכשיו. אחרי שתענה לוחצים שוב כדי לעדכן את הקישור לוויז`);
+      else if (connected && EDITABLE.includes(row.status)) {
+        try {
+          await saveTemplate(by, row.id, { title: row.title, category: row.category, headerKind: row.headerKind, header: row.header ?? "", body: row.body, footer: row.footer ?? "", buttons: links, examples: row.examples }, true);
+          updated++;
+        } catch (e) {
+          problems.push(`${row.title}: ${e instanceof WaUserError ? e.userMessage : "הקישור לא עודכן"}`);
+        }
+        continue;
+      }
+    }
     if (connected && row.status === "DRAFT") {
       try {
         await saveTemplate(by, row.id, { title: row.title, category: row.category, headerKind: row.headerKind, header: row.header ?? "", body: row.body, footer: row.footer ?? "", buttons: row.buttons, examples: row.examples }, true);
@@ -136,7 +155,7 @@ export async function addReadyTemplates(by: By, keys: ReadyKey[]): Promise<{ ids
       }
     }
   }
-  return { ids, created, submitted, problems };
+  return { ids, created, submitted, updated, problems };
 }
 
 export async function deleteTemplate(id: string): Promise<void> {

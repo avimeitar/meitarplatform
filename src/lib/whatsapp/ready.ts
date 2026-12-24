@@ -11,8 +11,25 @@ const ANSWERS = [
 
 export type ReadyKey = "na1" | "na2" | "na3" | "welcome" | "meetSet" | "dayCar" | "dayNoCar" | "morning";
 
-/** The office: Waze to the entrance of the Global Towers parking, from Yitzhak Rabin street. */
-export const WAZE_URL = "https://waze.com/ul?ll=32.08977,34.86480&navigate=yes";
+/** The office: Waze to Global Tower A, Yitzhak Rabin 1, Petah Tikva (the link the office gave). */
+export const WAZE_URL =
+  "https://www.waze.com/he/live-map/directions/%D7%92%D7%9C%D7%95%D7%91%D7%9C-%D7%98%D7%90%D7%95%D7%95%D7%A8-a-%D7%99%D7%A6%D7%97%D7%A7-%D7%A8%D7%91%D7%99%D7%9F-1-%D7%A4%D7%AA%D7%97-%D7%AA%D7%A7%D7%95%D7%95%D7%94?to=place.w.22872385.228461705.565580";
+/** Waze links the ready-made templates had before, which are replaced where they are still kept. */
+export const OLD_WAZE = ["https://waze.com/ul?ll=32.08977,34.86480&navigate=yes"];
+
+/** Buttons with an old Waze link changed to the current one, or null when none has one. */
+export function freshLinks(buttons: unknown): unknown[] | null {
+  if (!Array.isArray(buttons)) return null;
+  let changed = false;
+  const out = buttons.map((b) => {
+    if (b && typeof b === "object" && OLD_WAZE.includes((b as { url?: string }).url ?? "")) {
+      changed = true;
+      return { ...b, url: WAZE_URL };
+    }
+    return b;
+  });
+  return changed ? out : null;
+}
 export const SITE_URL = "https://www.meitargroup.co.il";
 const WAZE = { kind: "url", text: "ניווט בוויז", url: WAZE_URL } as const;
 const RESCHEDULE = { kind: "reply", text: "צריך לשנות מועד", act: "reschedule" } as const;

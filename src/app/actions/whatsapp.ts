@@ -248,13 +248,14 @@ export async function addReadyTemplatesAction(auto: string = "noAnswer"): Promis
     // "all": every automation's ready-made templates at once
     const autos = auto === "all" ? Object.keys(READY_FOR) : [auto];
     if (autos.some((a) => !READY_FOR[a] || !isAutoKey(a))) throw new ActionError("אין תבניות מוכנות לאוטומציה הזו");
-    const r = { created: 0, submitted: 0, problems: [] as string[] };
+    const r = { created: 0, submitted: 0, updated: 0, problems: [] as string[] };
     for (const a of autos) {
       if (!isAutoKey(a)) continue;
       const keys = READY_FOR[a]!;
       const one = await addReadyTemplates(by(u), keys);
       r.created += one.created;
       r.submitted += one.submitted;
+      r.updated += one.updated;
       r.problems.push(...one.problems);
       // the automation takes them where none was chosen yet (it stays off until someone turns it on)
       if (isManagement(u)) {
@@ -267,7 +268,13 @@ export async function addReadyTemplatesAction(auto: string = "noAnswer"): Promis
     }
     await audit({ actorId: u.id, actorName: u.name, action: "whatsapp.ready_templates", meta: { auto, created: r.created, submitted: r.submitted }, ip: await requestIp() });
     refresh();
-    const made = r.created ? (r.created === 1 ? "נוספה תבנית אחת" : `נוספו ${r.created} תבניות`) : "התבניות כבר קיימות";
+    const made = r.created
+      ? r.created === 1
+        ? "נוספה תבנית אחת"
+        : `נוספו ${r.created} תבניות`
+      : r.updated
+        ? `הקישור לוויז עודכן ב-${r.updated === 1 ? "תבנית אחת" : `${r.updated} תבניות`}`
+        : "התבניות כבר קיימות";
     if (r.problems.length) return { message: `${made}. ${r.problems[0]}` };
     const one = r.created === 1;
     return { message: r.submitted ? `${made} ${r.submitted === 1 ? "והוגשה" : "והוגשו"} לאישור Meta` : waConfig() ? made : `${made} ${one ? "כטיוטה. היא תוגש" : "כטיוטות. הן יוגשו"} לאישור Meta כשהמספר העסקי יחובר` };

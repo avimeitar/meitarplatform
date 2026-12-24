@@ -5,7 +5,7 @@ import { fD, fT } from "@/lib/crm/dates";
 import { prisma } from "@/lib/db";
 import { can, requirePageUser } from "@/lib/session";
 import { parseButtons } from "@/lib/whatsapp/templates";
-import { READY } from "@/lib/whatsapp/ready";
+import { freshLinks, READY } from "@/lib/whatsapp/ready";
 import { ReadyButton, SyncButton } from "./SyncButton";
 import { WaHead } from "../WaHead";
 import { CatChip, TplStatus, sameDay } from "../ui";
@@ -31,7 +31,8 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
   const now = new Date();
   const when = (d: Date) => (sameDay(d, now) ? `היום ${fT(d)}` : fD(d));
   const editable = can(u, "whatsapp.templates");
-  const readyMissing = Object.values(READY).filter((c) => !all.some((t) => t.title === c.title)).length;
+  // missing, or kept with an old Waze link
+  const readyMissing = Object.values(READY).filter((c) => !all.some((t) => t.title === c.title)).length + all.filter((t) => freshLinks(t.buttons)).length;
 
   return (
     <section className="wa-page">
