@@ -455,8 +455,9 @@ export async function taskDoneAction(taskId: string, done: boolean): Promise<Act
     const u = await requireActionUser();
     const t = await prisma.task.findUnique({ where: { id: String(taskId) } });
     if (!t) throw new ActionError("המשימה לא נמצאה");
-    if (t.userId !== u.id && !can(u, "tasks.assign")) throw new ActionError("אפשר לסמן רק משימות שלך");
+    // anyone may close a teammate's task on a client they can see; a task with no client stays its owner's (or a manager's)
     if (t.userId !== u.id && t.leadId) await leadFor(u, t.leadId);
+    else if (t.userId !== u.id && !can(u, "tasks.assign")) throw new ActionError("אפשר לסמן רק משימות שלך, או משימות על לקוח");
     const { undoId } = await withUndo(u.id, done ? "סימון משימה כבוצעה" : "החזרת משימה", (tx, rec) => crm.setTaskDone(tx, rec, t.id, done, by(u)));
     refresh();
     return { message: (done ? "בוצע: " : "חזר לפתוחות: ") + t.title, undoId };
@@ -470,8 +471,9 @@ export async function taskStateAction(taskId: string, state: string): Promise<Ac
     if (!isTaskState(state)) throw new ActionError("סטטוס לא מוכר");
     const t = await prisma.task.findUnique({ where: { id: String(taskId) } });
     if (!t) throw new ActionError("המשימה לא נמצאה");
-    if (t.userId !== u.id && !can(u, "tasks.assign")) throw new ActionError("אפשר לעדכן רק משימות שלך");
+    // anyone may close a teammate's task on a client they can see; a task with no client stays its owner's (or a manager's)
     if (t.userId !== u.id && t.leadId) await leadFor(u, t.leadId);
+    else if (t.userId !== u.id && !can(u, "tasks.assign")) throw new ActionError("אפשר לעדכן רק משימות שלך, או משימות על לקוח");
     const { undoId } = await withUndo(u.id, "עדכון סטטוס משימה", (tx, rec) => crm.setTaskState(tx, rec, t.id, state, by(u)));
     refresh();
     return { message: `${t.title}: ${(await getLists()).task[state]}`, undoId };
