@@ -121,3 +121,4 @@
 .tx-other{margin-top:16px}
 .tx-other > summary{cursor:pointer;padding:12px 14px;border:1px dashed var(--tx-line);border-radius:12px;color:var(--tx-muted,#9aa)}
 .tx-other[open] > summary{margin-bottom:16px}
+.tx-ok{color:#9BE7C4;background:#173328;border:1px solid #2A5A43;border-radius:10px;padding:8px 12px;margin:0 0 10px}
