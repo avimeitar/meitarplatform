@@ -191,6 +191,7 @@ describe("field names", () => {
     expect(r.lead).toEqual({
       name: "Dana Levi",
       phone: "+972501234567",
+      phoneSuspect: false,
       email: "dana@example.com",
       project: "מטרו רעננה",
       source: "פייסבוק",
@@ -215,7 +216,7 @@ describe("field names", () => {
 
   it("maps Hebrew field names", () => {
     const r = mapped({ "שם פרטי": "דנה", "שם משפחה": "לוי", "טלפון נייד": "052-7654321", "אימייל": "dana@example.co.il", "פרויקט": "אתונה", "מקור": "אתר החברה", "קמפיין": "חורף", "הסכמה": "כן" });
-    expect(r.lead).toEqual({ name: "דנה לוי", phone: "+972527654321", email: "dana@example.co.il", project: "אתונה", source: "אתר החברה", sourceCode: null, campaign: "חורף", page: null, consent: true });
+    expect(r.lead).toEqual({ name: "דנה לוי", phone: "+972527654321", phoneSuspect: false, email: "dana@example.co.il", project: "אתונה", source: "אתר החברה", sourceCode: null, campaign: "חורף", page: null, consent: true });
     expect(mapped({ "שם מלא": "דנה לוי", "טלפון": "0501234567", "דוא״ל": "d@example.com" }).lead).toMatchObject({ name: "דנה לוי", email: "d@example.com" });
   });
 
@@ -256,6 +257,17 @@ describe("field names", () => {
     const bad = mapLeadFields({ name: "Dana", phone: "12345" });
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.error).toMatch(/"12345" is not valid/);
+  });
+
+  it("keeps a lead whose number is a digit short, flagged for the agent", () => {
+    const r = mapLeadFields({ name: "Dana", phone: "050123456" });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.lead).toMatchObject({ phone: "+97250123456", phoneSuspect: true });
+      expect(r.warnings.join(" ")).toMatch(/digit short or long/);
+    }
+    const fixed = mapLeadFields({ name: "Dana", phone: "972501234567" });
+    if (fixed.ok) expect(fixed.lead).toMatchObject({ phone: "+972501234567", phoneSuspect: false });
   });
 
   it("drops an invalid email with a warning instead of losing the lead", () => {

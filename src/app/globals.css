@@ -355,6 +355,12 @@ tr.fresh{animation:fresh 2.4s ease-out}
 
 /* ---------- Lead card ---------- */
 .back{display:inline-flex;align-items:center;gap:6px;margin:6px 0 12px;padding:0;border:0;background:transparent;color:var(--ink-2);font-weight:500;text-decoration:none}
+.lead-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.lead-nav .back{margin-bottom:6px}
+.lead-steps{display:flex;align-items:center;gap:4px;margin:6px 0}
+.lead-steps [aria-disabled=true]{opacity:.4;pointer-events:none}
+.lead-pos{font-size:13px;padding:0 4px;white-space:nowrap}
+.i.flip{transform:scaleX(-1)}
 .lead-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px}
 .who{flex:1;min-width:220px}
 .who .meta{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:4px;color:var(--ink-2)}

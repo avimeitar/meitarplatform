@@ -4,7 +4,7 @@
 // Messages are in English: they are read by the integrators who connect to the API.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { normalizePhone } from "./phone";
+import { normalizeLeadPhone } from "./phone";
 
 // ---------------------------------------------------------------- API keys
 
@@ -303,6 +303,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export type IntakeLead = {
   name: string | null;
   phone: string; // E.164
+  /** the number looks a digit short or long; kept so the lead is not lost */
+  phoneSuspect: boolean;
   email: string | null;
   project: string | null; // a project id or name, resolved by the route
   source: string | null;
@@ -330,10 +332,13 @@ export function mapLeadFields(body: Body): MapResult {
 
   const phoneText = pick("phone", 100);
   if (!phoneText) return { ok: false, error: 'Missing phone number. Send it in the "phone" field (also accepted: phone_number, tel, mobile, טלפון).' };
-  const phone = normalizePhone(phoneText);
-  if (!phone) {
+  const parsed = normalizeLeadPhone(phoneText);
+  if (!parsed) {
     return { ok: false, error: `The phone number "${clip(phoneText, 40)}" is not valid. Send an Israeli number such as 050-1234567, or an international number with its country code, such as +44 20 7946 0958.` };
   }
+
+  const { phone, suspect: phoneSuspect } = parsed;
+  if (phoneSuspect) warnings.push(`The phone number "${clip(phoneText, 40)}" looks a digit short or long. The lead was saved, and the agent will check the number.`);
 
   const name = pick("name", 120) ?? (clip([pick("first", 60), pick("last", 60)].filter(Boolean).join(" "), 120) || null);
 
@@ -348,6 +353,7 @@ export function mapLeadFields(body: Body): MapResult {
     lead: {
       name,
       phone,
+      phoneSuspect,
       email,
       project: pick("project", 200),
       source: pick("source", 60),

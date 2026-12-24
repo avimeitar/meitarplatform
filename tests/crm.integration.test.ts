@@ -345,6 +345,31 @@ d("CRM rules on a real database", () => {
     expect(push.isPushEndpoint("http://fcm.googleapis.com/x")).toBe(false);
   });
 
+  it("a new task on a client takes the place of the old one, moves ״מתי לחזור״, and the old one no longer reminds", async () => {
+    const push = await import("@/lib/push");
+    const { leadId } = await newLead("+972500000777");
+    await undo.withUndo(by.id, "x", async (tx, rec) => {
+      await crm.assignLead(tx, rec, leadId, by.id, by);
+      await crm.setLeadStatus(tx, rec, leadId, "process", by.id);
+    });
+    const now = new Date();
+    // an old task that fell due a few minutes ago
+    const old = await prisma.task.create({ data: { leadId, userId: by.id, title: "לחזור היום", dueAt: new Date(now.getTime() - 5 * 60_000), createdAt: new Date(now.getTime() - 86_400_000) } });
+    const nextWeek = new Date(now.getTime() + 7 * 86_400_000);
+    const { result: t, undoId } = await undo.withUndo(by.id, "הוספת משימה", (tx, rec) => crm.addLeadTask(tx, rec, { leadId, userId: by.id, title: "לחזור בשבוע הבא", dueAt: nextWeek, createdById: by.id }));
+    const open = await prisma.task.findMany({ where: { leadId, done: false } });
+    expect(open.map((x) => x.id)).toEqual([t.id]);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: old.id } })).voided).toBe(true);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: leadId } })).nextAt?.getTime()).toBe(nextWeek.getTime());
+    const line = await prisma.activity.findFirstOrThrow({ where: { leadId, kind: "task" }, orderBy: { createdAt: "desc" } });
+    expect([line.text, line.auto]).toEqual(["משימה חדשה: לחזור בשבוע הבא", "במקום ״לחזור היום״"]);
+    // undo brings the old one back, and then the old one, due now, waits for the newer one: no phone reminder
+    expect((await undo.undo(by.id, undoId!)).ok).toBe(true);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: old.id } })).done).toBe(false);
+    await prisma.task.create({ data: { leadId, userId: by.id, title: "חדשה יותר", dueAt: nextWeek } });
+    expect((await push.claimDueTasks(now)).map((x) => x.id)).not.toContain(old.id);
+  });
+
   it("a supplier's personal link: the key in the address, a lead by GET or POST, and a check that saves nothing", async () => {
     const route = await import("@/app/api/v1/leads/route");
     const { generateApiKey } = await import("@/lib/intake");

@@ -53,6 +53,7 @@ export async function takeMetaLead(cfg: MetaConfig, page: PageRow, leadgenId: st
   const input = {
     name: l.name ?? NO_NAME,
     phone: l.phone,
+    phoneSuspect: l.phoneSuspect,
     email: l.email,
     // a supplier's page comes in with the supplier's source; our own pages say Facebook or Instagram
     source: page.source || (lead.platform === "ig" ? "אינסטגרם" : "פייסבוק"),

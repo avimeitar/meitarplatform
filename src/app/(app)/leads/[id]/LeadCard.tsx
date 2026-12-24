@@ -14,6 +14,7 @@ import { MeetingStateSelect } from "@/components/crm/MeetingState";
 import { firstName, initials, StatusPill } from "@/components/crm/bits";
 import { useLeadSheets, useMessages, waLink, type SheetLead } from "@/components/crm/Sheets";
 import { TaskList, type TaskItem } from "@/components/crm/TaskList";
+import { LeadNav } from "@/components/leads/LeadNav";
 import { ScorePanel, type ScoreView } from "@/components/crm/Score";
 import { useToast } from "@/components/ui/Overlays";
 import { DEFAULT_DUE, DueChooser, dueInput, type Due } from "@/components/crm/DueChooser";
@@ -124,10 +125,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
 
   return (
     <section>
-      <Link className="back" href="/leads">
-        <Icon name="back" />
-        לכל הלקוחות
-      </Link>
+      <LeadNav leadId={lead.id} />
       <div className="lead-head">
         <span className={"av lg" + (lead.ownerName ? "" : " ghost")}>{initials(lead.name)}</span>
         <div className="who">

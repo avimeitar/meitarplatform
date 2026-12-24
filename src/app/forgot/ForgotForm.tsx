@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { authErrorText, authPost } from "@/lib/auth-fetch";
-import { formatPhone, normalizePhone } from "@/lib/phone";
+import { formatPhone, normalizeLeadPhone } from "@/lib/phone";
 import { passwordProblem } from "@/lib/password";
 
 type Channel = "sms" | "whatsapp";
@@ -16,7 +16,8 @@ export function ForgotForm({ channels }: { channels: Channel[] }) {
   const [pw2, setPw2] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const phone = normalizePhone(ident);
+  // loose: an account saved before numbers were checked strictly can still sign in
+  const phone = normalizeLeadPhone(ident)?.phone ?? null;
 
   async function request(ch: Channel) {
     setError("");

@@ -43,6 +43,29 @@ export async function addTask(tx: Tx, rec: Recorder, t: { leadId?: string | null
   return row;
 }
 
+/**
+ * A task written by hand on a client takes the place of that person's open tasks on the same client, so the card,
+ * the task list and the reminders show only the newest. The client's "מתי לחזור" moves to it too (while the
+ * client is being followed up, not when a meeting is set or the client is closed).
+ */
+export async function addLeadTask(tx: Tx, rec: Recorder, t: { leadId: string; userId: string; title: string; dueAt: Date; createdById: string }) {
+  const older = await tx.task.findMany({ where: { leadId: t.leadId, userId: t.userId, done: false }, select: { id: true, title: true } });
+  for (const o of older) {
+    await rec.before("task", o.id, ["done", "doneAt", "voided"]);
+    await tx.task.update({ where: { id: o.id }, data: { done: true, doneAt: new Date(), voided: true } });
+  }
+  const row = await addTask(tx, rec, t);
+  const lead = await tx.lead.findUnique({ where: { id: t.leadId }, select: { status: true, ownerId: true } });
+  if (lead && (FOLLOW_UP as string[]).includes(lead.status) && (!lead.ownerId || lead.ownerId === t.userId)) await setLead(tx, rec, t.leadId, { nextAt: t.dueAt });
+  await addActivity(tx, rec, t.leadId, {
+    kind: "task",
+    text: `משימה חדשה: ${t.title}`,
+    auto: older.length ? `במקום ${older.length === 1 ? `״${older[0].title}״` : `${older.length} משימות קודמות`}` : null,
+    userId: t.createdById,
+  });
+  return row;
+}
+
 /** Closes the lead's open automatic reminders (all of them, or only some kinds). Tasks people wrote by hand stay. */
 async function voidAutoTasks(tx: Tx, rec: Recorder, leadId: string, kinds?: string[]) {
   const open = await tx.task.findMany({ where: { leadId, done: false, auto: kinds ? { in: kinds } : { not: null } } });
@@ -156,6 +179,8 @@ export type NewLeadInput = {
   page?: string | null;
   payload?: unknown;
   externalId?: string | null;
+  /** the number came in a digit short or long: kept so the lead is not lost, and the card says to check it */
+  phoneSuspect?: boolean;
 };
 
 /** Creates a lead, or adds the inquiry to the existing lead with the same phone number. */
@@ -217,7 +242,7 @@ export async function createOrMergeLead(
   await addActivity(tx, rec, lead.id, {
     kind: "in",
     text: by ? `לקוח חדש נוסף ידנית. מקור: ${input.source}` : `לקוח חדש נכנס. מקור: ${input.source}`,
-    auto: owner ? `שויך ל${owner.name}` : null,
+    auto: [owner ? `שויך ל${owner.name}` : null, input.phoneSuspect ? "מספר הטלפון לא נראה תקין (חסרה או מיותרת ספרה), כדאי לבדוק" : null].filter(Boolean).join(". ") || null,
     userId: by?.id ?? null,
   });
   return { leadId: lead.id, duplicate: false, ownerName: owner?.name ?? null, ownerId };

@@ -1,6 +1,6 @@
 // Reading Fireberry exports (CSV, Hebrew headers) for the move to the new system: leads, and meetings.
 import type { LeadStatus, MeetingStatus } from "./crm/constants";
-import { normalizePhone } from "./phone";
+import { normalizeLeadPhone } from "./phone";
 
 export type FbRow = { name: string; phone: string | null; rawPhone: string; email: string; created: Date | null; updated: Date | null; owner: string; status: string; source: string; next: Date | null; ad: string };
 
@@ -82,7 +82,8 @@ export function readFireberry(text: string): { rows: FbRow[]; headers: string[];
   const rows = table.slice(1).map((r) => ({
     name: get(r, "name"),
     rawPhone: get(r, "phone"),
-    phone: normalizePhone(get(r, "phone")),
+    // numbers from Fireberry are kept even when a digit looks off: they were the clients' numbers there
+    phone: normalizeLeadPhone(get(r, "phone"))?.phone ?? null,
     email: get(r, "email"),
     created: parseFbDate(get(r, "created")),
     updated: parseFbDate(get(r, "updated")),

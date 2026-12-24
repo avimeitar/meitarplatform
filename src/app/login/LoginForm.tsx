@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { authErrorText, authPost, type AuthResult } from "@/lib/auth-fetch";
-import { normalizePhone } from "@/lib/phone";
+import { normalizeLeadPhone } from "@/lib/phone";
 
 type Channel = "sms" | "whatsapp";
 const STORE = "meitar.otpChannel";
@@ -39,7 +39,8 @@ export function LoginForm({ codeOn, channels, initialPhone, notice, next }: { co
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  const phone = normalizePhone(ident);
+  // loose: an account saved before numbers were checked strictly can still sign in
+  const phone = normalizeLeadPhone(ident)?.phone ?? null;
   const tail = phone ? phone.slice(-3) : null;
 
   function savedChannel(): Channel | null {
