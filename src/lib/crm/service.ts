@@ -43,6 +43,29 @@ export async function addTask(tx: Tx, rec: Recorder, t: { leadId?: string | null
   return row;
 }
 
+/**
+ * A task written by hand on a client takes the place of that person's open tasks on the same client, so the card,
+ * the task list and the reminders show only the newest. The client's "מתי לחזור" moves to it too (while the
+ * client is being followed up, not when a meeting is set or the client is closed).
+ */
+export async function addLeadTask(tx: Tx, rec: Recorder, t: { leadId: string; userId: string; title: string; dueAt: Date; createdById: string }) {
+  const older = await tx.task.findMany({ where: { leadId: t.leadId, userId: t.userId, done: false }, select: { id: true, title: true } });
+  for (const o of older) {
+    await rec.before("task", o.id, ["done", "doneAt", "voided"]);
+    await tx.task.update({ where: { id: o.id }, data: { done: true, doneAt: new Date(), voided: true } });
+  }
+  const row = await addTask(tx, rec, t);
+  const lead = await tx.lead.findUnique({ where: { id: t.leadId }, select: { status: true, ownerId: true } });
+  if (lead && (FOLLOW_UP as string[]).includes(lead.status) && (!lead.ownerId || lead.ownerId === t.userId)) await setLead(tx, rec, t.leadId, { nextAt: t.dueAt });
+  await addActivity(tx, rec, t.leadId, {
+    kind: "task",
+    text: `משימה חדשה: ${t.title}`,
+    auto: older.length ? `במקום ${older.length === 1 ? `״${older[0].title}״` : `${older.length} משימות קודמות`}` : null,
+    userId: t.createdById,
+  });
+  return row;
+}
+
 /** Closes the lead's open automatic reminders (all of them, or only some kinds). Tasks people wrote by hand stay. */
 async function voidAutoTasks(tx: Tx, rec: Recorder, leadId: string, kinds?: string[]) {
   const open = await tx.task.findMany({ where: { leadId, done: false, auto: kinds ? { in: kinds } : { not: null } } });

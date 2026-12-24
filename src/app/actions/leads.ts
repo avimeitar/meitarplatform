@@ -443,7 +443,9 @@ export async function addTaskAction(input: z.input<typeof taskSchema>): Promise<
       const [hh, mm] = (p.time ?? "10:00").split(":").map(Number);
       dueAt = new Date(y, mo - 1, d, hh, mm);
     }
-    const { undoId } = await withUndo(u.id, "הוספת משימה", (tx, rec) => crm.addTask(tx, rec, { leadId: p.leadId || null, userId: assignee, title: p.title, dueAt, createdById: u.id }));
+    const { undoId } = await withUndo(u.id, "הוספת משימה", (tx, rec) =>
+      p.leadId ? crm.addLeadTask(tx, rec, { leadId: p.leadId, userId: assignee, title: p.title, dueAt, createdById: u.id }) : crm.addTask(tx, rec, { leadId: null, userId: assignee, title: p.title, dueAt, createdById: u.id }),
+    );
     refresh();
     const name = assignee === u.id ? null : (await prisma.user.findUnique({ where: { id: assignee }, select: { name: true } }))?.name;
     return { message: name ? `המשימה נוספה ל${name}` : "המשימה נוספה", undoId };
@@ -493,7 +495,11 @@ export async function dueTasksAction(): Promise<ActionResult<{ id: string; title
       take: 10,
       include: { lead: { select: { name: true } } },
     });
-    return { data: rows.map((t) => ({ id: t.id, title: t.title, dueAt: t.dueAt.toISOString(), leadId: t.leadId, leadName: t.lead?.name ?? null })) };
+    // a client whose newer task is further on (set after this one) waits for that one: no pop-up for the old one
+    const leadIds = [...new Set(rows.map((t) => t.leadId).filter((x): x is string => !!x))];
+    const newer = leadIds.length ? await prisma.task.findMany({ where: { userId: u.id, done: false, leadId: { in: leadIds }, dueAt: { gt: now } }, select: { leadId: true, createdAt: true } }) : [];
+    const waits = (t: (typeof rows)[number]) => newer.some((n) => n.leadId === t.leadId && n.createdAt > t.createdAt);
+    return { data: rows.filter((t) => !waits(t)).map((t) => ({ id: t.id, title: t.title, dueAt: t.dueAt.toISOString(), leadId: t.leadId, leadName: t.lead?.name ?? null })) };
   });
 }
 

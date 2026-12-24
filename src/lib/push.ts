@@ -73,6 +73,8 @@ export async function claimDueTasks(now = new Date()) {
     WHERE t."done" = false AND t."remindedAt" IS NULL AND t."dueAt" <= ${now} AND t."dueAt" > ${since}
       AND (t."auto" IS NULL OR t."auto" <> 'retry')
       AND EXISTS (SELECT 1 FROM "PushSubscription" p WHERE p."userId" = t."userId")
+      -- a client whose newer task (set after this one) is further on: only that one reminds
+      AND NOT EXISTS (SELECT 1 FROM "Task" n WHERE n."leadId" = t."leadId" AND n."userId" = t."userId" AND n."done" = false AND n."dueAt" > ${now} AND n."createdAt" > t."createdAt")
     RETURNING t.id`;
   if (!claimed.length) return [];
   return prisma.task.findMany({ where: { id: { in: claimed.map((c) => c.id) } }, include: { lead: { select: { name: true } } } });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useNewLead } from "@/components/Shell";
 import { Due, Owner, StatusPill } from "@/components/crm/bits";
@@ -10,6 +10,7 @@ import { useLeadSheets, type SheetLead } from "@/components/crm/Sheets";
 import { BulkBar, type BulkLists } from "./BulkBar";
 import { ScorePill } from "@/components/crm/Score";
 import { SortTh, type ColumnSorts } from "@/components/ui/SortTh";
+import { rememberLeadList } from "@/components/leads/LeadNav";
 
 export type LeadRow = { id: string; name: string; phone: string; phoneRaw: string; source: string; projectName: string; status: string; sub: string | null; conf: string | null; lostReason: string | null; email: string | null; lastActivity: string | null; ownerName: string | null; nextAt: string | null; created: string; createdIso: string; consent: boolean; optedOut: boolean; level: string | null; points: number | null };
 
@@ -20,6 +21,11 @@ export function LeadsTable({ rows, canBulk, bulk, total, filter, query, sorts, c
   const sheets = useLeadSheets();
   const newLead = useNewLead();
   const [sel, setSel] = useState<Set<string>>(new Set());
+  // the client card moves to the one before or after in this list, with these filters
+  const order = rows.map((r) => r.id).join(",");
+  useEffect(() => {
+    rememberLeadList(order ? order.split(",") : [], window.location.pathname + window.location.search);
+  }, [order]);
 
   const toggle = (id: string) => {
     const n = new Set(sel);
