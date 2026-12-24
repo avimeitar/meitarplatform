@@ -1274,6 +1274,9 @@ d("tax refunds: costs from the ad account on Facebook", () => {
     expect((await send({ months: ["2027-01"], costs: [] }, null)).status).toBe(401);
     expect((await send({ months: ["2027-01"], costs: [] }, key + "x")).status).toBe(401);
     expect(await (await send({ months: ["2027-01"], costs: [] }, key + "x")).json()).toMatchObject({ error: expect.stringMatching(/starts with tx_/) });
+    // a key in the address wins over a header that is not a tx_ key
+    const viaUrl = await POST(new Request(`http://x/api/tax/costs?key=${key}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer stale-value" }, body: JSON.stringify({ months: ["2027-01"], costs: [] }) }));
+    expect(viaUrl.status).toBe(200);
     // the whole intake address pasted as the key works too
     expect((await send({ months: ["2027-01"], costs: [] }, `https://crm.example/api/tax/leads?key=${key}`)).status).toBe(200);
     expect((await send({ months: ["bad"], costs: [] })).status).toBe(400);
