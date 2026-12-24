@@ -1094,6 +1094,82 @@ d("tax refunds on a real database", () => {
   });
 });
 
+d("tax refunds: a Google Sheet the system reads by itself", () => {
+  let prisma: typeof import("@/lib/db").prisma;
+  const real = globalThis.fetch;
+  let csv = "";
+  let shared = true;
+  let reads = 0;
+  const HEAD = "תאריך,שם מלא,טלפון,מקור,מזהה ליד,האם שכיר/ה,משכורת ברוטו,סטטוס פלנדו,פירוט פלנדו\n";
+  const row = (d: string, name: string, phone: string, id: string) => `${d},${name},${phone},פייסבוק,${id},"כן,_שכיר/ה",עד_6000_₪,נשלח,New contact\n`;
+  beforeAll(async () => {
+    process.env.DATABASE_URL = url;
+    ({ prisma } = await import("@/lib/db"));
+    await prisma.$executeRawUnsafe('TRUNCATE "TaxLead" CASCADE');
+    await prisma.setting.deleteMany({ where: { key: { startsWith: "tax.sheet" } } });
+    globalThis.fetch = (async (input: string | URL) => {
+      const u = new URL(String(input));
+      if (!u.hostname.endsWith("docs.google.com")) return new Response("no", { status: 500 });
+      reads++;
+      if (!shared) return new Response("<html>sign in</html>", { status: 200, headers: { "content-type": "text/html" } });
+      return new Response(csv, { status: 200, headers: { "content-type": "text/csv; charset=utf-8" } });
+    }) as typeof fetch;
+  });
+  afterAll(async () => {
+    globalThis.fetch = real;
+    await prisma?.$disconnect();
+  });
+
+  it("reads the link and the tab, and keeps money and other systems' columns out", async () => {
+    const m = await import("@/lib/taxSheets");
+    expect(m.parseSheetUrl("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit?pli=1&gid=77#gid=77")).toEqual({ doc: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd", gid: "77" });
+    expect(m.parseSheetUrl("https://example.com/x")).toBeNull();
+    const r = m.sheetRow(["תאריך", "שם מלא", "טלפון", "משכורת ברוטו", "סטטוס פלנדו", "האם שכיר/ה"], ["2026-12-01 10:00", "דנה", "0521234567", "עד_6000_₪", "נשלח", "כן,_שכיר/ה"], "פייסבוק");
+    expect(r?.body).toEqual({ תאריך: "2026-12-01 10:00", "שם מלא": "דנה", טלפון: "0521234567", "האם שכיר/ה": "כן, שכיר/ה", פלטפורמה: "פייסבוק" });
+    expect(m.sheetRow(["שם", "טלפון"], ["<test lead: dummy data for x>", "0521234567"], "")).toBeNull();
+  });
+
+  it("brings in what is in the sheet once, then only new rows, and says when it can't read it", async () => {
+    const m = await import("@/lib/taxSheets");
+    // one lead already came in from the file import, at the same moment
+    const tax = await import("@/lib/tax");
+    await tax.takeTaxLead({ "שם מלא": "יוסי כהן", טלפון: "0521110001" }, { at: new Date(2026, 11, 1, 9, 0) });
+    csv = HEAD + row("2026-12-01 09:00", "יוסי כהן", "0521110001", "L1") + row("2026-12-02 11:30", "רונית לוי", "0521110002", "L2") + row("2026-12-02 12:00", "פסול", "12", "L3");
+    await expect(m.addTaxSheet("not a link", "x", "")).rejects.toThrow(/קישור/);
+    const s = await m.addTaxSheet("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit#gid=0", "לידים מפייסבוק", "פייסבוק");
+    await expect(m.addTaxSheet("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit#gid=0", "שוב", "")).rejects.toThrow(/כבר מחובר/);
+    const r1 = await m.syncTaxSheets(new Date(2026, 11, 3, 10, 0));
+    expect(r1).toMatchObject({ rows: 3, created: 1, skipped: 1, failed: 1, again: 0 });
+    const ronit = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972521110002" } });
+    expect(ronit.platform).toBe("פייסבוק");
+    expect(ronit.createdAt.getTime()).toBe(new Date(2026, 11, 2, 11, 30).getTime());
+    expect(JSON.stringify(ronit.payload)).not.toMatch(/6000|פלנדו|נשלח/);
+    // the lead from the import got no "came in again"
+    const yossi = await prisma.taxLead.findUniqueOrThrow({ where: { phone: "+972521110001" }, include: { notes: true } });
+    expect(yossi.notes.filter((n) => n.kind === "in")).toHaveLength(0);
+
+    // nothing new: nothing happens; a new row, and someone who wrote again
+    expect(await m.syncTaxSheets(new Date(2026, 11, 3, 10, 6))).toMatchObject({ created: 0, again: 0 });
+    csv += row("2026-12-03 10:10", "משה", "0521110003", "L4") + row("2026-12-03 10:12", "רונית לוי", "0521110002", "L5");
+    expect(await m.syncTaxSheets(new Date(2026, 11, 3, 10, 15))).toMatchObject({ created: 1, again: 1 });
+    expect((await m.taxSheets())[0]).toMatchObject({ rows: 5, taken: 2, error: null });
+
+    // read on its own every few minutes, not on every page
+    const n = reads;
+    await m.syncTaxSheetsIfStale(new Date(2026, 11, 3, 10, 17));
+    expect(reads).toBe(n);
+    shared = false;
+    await m.syncTaxSheetsIfStale(new Date(2026, 11, 3, 10, 21));
+    expect(reads).toBe(n + 1);
+    expect((await m.taxSheets())[0].error).toMatch(/שיתוף/);
+
+    await m.removeTaxSheet(s.id);
+    expect(await m.taxSheets()).toHaveLength(0);
+    expect(await prisma.taxLead.count()).toBe(3);
+    shared = true;
+  });
+});
+
 d("tax refunds: costs from the ad account on Facebook", () => {
   let prisma: typeof import("@/lib/db").prisma;
   const real = globalThis.fetch;

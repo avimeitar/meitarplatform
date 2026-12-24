@@ -117,3 +117,4 @@
 
 .tx-warn{color:#F3A2A8;background:#3A1F22;border:1px solid #6A2F36;border-radius:10px;padding:8px 12px;margin-top:8px}
 .tx-src{font-size:11px;padding:2px 8px;border-radius:999px;background:#1B3A5A;color:#9CC8F5;margin-inline-start:8px;white-space:nowrap}
+.tx-sheet{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--tx-line)}

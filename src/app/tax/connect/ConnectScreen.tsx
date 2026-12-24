@@ -5,9 +5,10 @@ import { importTaxCsvAction, newTaxKeyAction, setTaxOwnersAction } from "@/app/a
 import { useToast } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
 import { MetaCard, type MetaCardState } from "./MetaCard";
+import { SheetsCard, type SheetCardItem } from "./SheetsCard";
 import { sheetScript } from "./sheetScript";
 
-export function ConnectScreen({ url, admins, me, meta }: { url: string | null; base: string; admins: { id: string; name: string; on: boolean }[]; me: string; meta: MetaCardState }) {
+export function ConnectScreen({ url, admins, me, meta, sheets }: { url: string | null; base: string; admins: { id: string; name: string; on: boolean }[]; me: string; meta: MetaCardState; sheets: SheetCardItem[] }) {
   const runner = useRunner();
   const toast = useToast();
   const [link, setLink] = useState(url);
@@ -51,8 +52,10 @@ export function ConnectScreen({ url, admins, me, meta }: { url: string | null; b
       </div>
       <div className="tx-grid tx-2">
         <div>
+          <SheetsCard sheets={sheets} />
+
           <div className="tx-card">
-            <h2>1. כתובת הקליטה</h2>
+            <h2>כתובת קליטה (לסקריפט בגיליון פרטי, או ל-Make)</h2>
             {link ? (
               <>
                 <code className="tx-code">{link}</code>
@@ -82,8 +85,8 @@ export function ConnectScreen({ url, admins, me, meta }: { url: string | null; b
             )}
           </div>
 
-          <div className="tx-card" style={{ borderColor: "#2A5A43" }}>
-            <h2>2. לחבר את הגיליון (Google Sheets)</h2>
+          <div className="tx-card">
+            <h2>או: סקריפט בתוך גיליון שלא משותף בקישור</h2>
             {link ? (
               <>
                 <p className="tx-muted">סקריפט קטן בתוך הגיליון שולח לכאן כל שורה חדשה, כל 5 דקות. הגיליון נשאר פרטי, ו-Make ממשיך למלא אותו כרגיל.</p>
@@ -147,7 +150,7 @@ export function ConnectScreen({ url, admins, me, meta }: { url: string | null; b
           <div className="tx-card">
             <h2>או: לייבא קובץ פעם אחת</h2>
             <p className="tx-muted">
-              לא צריך אם חיברתם את הגיליון: הסקריפט מביא גם את מה שכבר בו. אחרת: ב-Google Sheets, קובץ ← הורדה ← CSV, ובוחרים את הקובץ כאן. השורה הראשונה צריכה להיות שמות העמודות (שם, טלפון, קמפיין…). מי שכבר נמצא כאן לא נכנס פעמיים.
+              לא צריך אם חיברתם את הגיליון: החיבור מביא גם את מה שכבר בו. אחרת: ב-Google Sheets, קובץ ← הורדה ← CSV, ובוחרים את הקובץ כאן. השורה הראשונה צריכה להיות שמות העמודות (שם, טלפון, קמפיין…). מי שכבר נמצא כאן לא נכנס פעמיים.
             </p>
             <label className="tx-btn em" style={{ marginTop: 8 }}>
               {busy === "csv" ? "מייבאים…" : "לבחור קובץ CSV"}

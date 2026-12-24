@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { syncTaxSheetsIfStale } from "@/lib/taxSheets";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
@@ -13,6 +14,8 @@ const PAGE = 100;
 
 export default async function TaxLeads({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
+  // new rows in the connected sheets come in before the list is read
+  await syncTaxSheetsIfStale();
   const now = new Date();
   const s = sp.s === "due" || sp.s === "open" || (sp.s && isTaxStatus(sp.s)) ? sp.s : "";
   const q = (sp.q ?? "").trim();
