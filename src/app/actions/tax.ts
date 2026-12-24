@@ -8,6 +8,7 @@ import { prisma } from "@/lib/db";
 import { parseCsv } from "@/lib/fireberry";
 import { normalizePhone } from "@/lib/phone";
 import { ActionError, isManagement, requestIp, requireActionUser } from "@/lib/session";
+import { addTaxSheet, removeTaxSheet, syncTaxSheets, TaxSheetError } from "@/lib/taxSheets";
 import { disconnectTaxMeta, setTaxMetaAccount, setTaxMetaToken, syncTaxMeta, TaxMetaError, taxMetaAccounts, type AdAccount } from "@/lib/taxMeta";
 import { isTaxStatus, newTaxKey, rowTime, setTaxCost, setTaxOwners, takeTaxLead, TAX_STATUS, taxAllowed, taxOwners } from "@/lib/tax";
 
@@ -233,5 +234,47 @@ export async function disconnectTaxMetaAction(): Promise<ActionResult> {
     await audit({ actorId: u.id, actorName: u.name, action: "tax.meta", targetName: "ניתוק", ip: await requestIp() });
     done();
     return { message: "חשבון המודעות נותק. העלויות שכבר נמשכו נשארות" };
+  });
+}
+
+// ---------------------------------------------------------------- Google Sheets the system reads by itself
+
+async function sheetRun<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof TaxSheetError) throw new ActionError(e.message);
+    throw e;
+  }
+}
+
+export async function addTaxSheetAction(url: string, label: string, platform: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await taxUser();
+    const s = await sheetRun(() => addTaxSheet(String(url ?? ""), String(label ?? ""), String(platform ?? "")));
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.sheet", meta: { add: s.label }, ip: await requestIp() });
+    // the first read brings in everything already in it
+    const r = await sheetRun(() => syncTaxSheets());
+    done();
+    return { message: `הגיליון חובר. נכנסו ${r.created} לידים חדשים${r.skipped ? `, ${r.skipped} כבר היו או שהם לידי בדיקה` : ""}${r.failed ? `, ${r.failed} דולגו (טלפון לא תקין)` : ""}` };
+  });
+}
+
+export async function syncTaxSheetsAction(): Promise<ActionResult> {
+  return run(async () => {
+    await taxUser();
+    const r = await syncTaxSheets();
+    done();
+    return { message: r.created || r.again ? `נכנסו ${r.created} לידים חדשים${r.again ? `, ${r.again} נכנסו שוב` : ""}` : "אין לידים חדשים בגיליון" };
+  });
+}
+
+export async function removeTaxSheetAction(id: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await taxUser();
+    await removeTaxSheet(String(id));
+    await audit({ actorId: u.id, actorName: u.name, action: "tax.sheet", meta: { remove: String(id) }, ip: await requestIp() });
+    done();
+    return { message: "הגיליון נותק. הלידים שכבר נכנסו נשארים" };
   });
 }

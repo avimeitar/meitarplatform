@@ -375,6 +375,9 @@ export function startAutomations() {
       await runAutomations();
       const { capiTick } = await import("./capi");
       await capiTick();
+      // the tax refunds' sheets: new rows, every few minutes
+      const { syncTaxSheetsIfStale } = await import("./taxSheets");
+      await syncTaxSheetsIfStale();
     } catch (e) {
       console.error("[automations] round failed", e);
     } finally {

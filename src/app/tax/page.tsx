@@ -3,6 +3,7 @@ import { isMonth, monthOf, shiftMonth } from "@/lib/crm/campaigns";
 import { prisma } from "@/lib/db";
 import { TAX_OPEN, TAX_ORDER, TAX_STATUS, taxKey, taxReport } from "@/lib/tax";
 import { syncTaxMetaIfStale } from "@/lib/taxMeta";
+import { syncTaxSheetsIfStale } from "@/lib/taxSheets";
 import { ils, int, monthName } from "./money";
 
 export const metadata = { title: "לוח בקרה" };
@@ -11,7 +12,7 @@ export default async function TaxDashboard({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const now = new Date();
   const month = sp.m && isMonth(sp.m) ? sp.m : monthOf(now);
-  await syncTaxMetaIfStale(now);
+  await Promise.all([syncTaxMetaIfStale(now), syncTaxSheetsIfStale(now)]);
   const [r, key, latest] = await Promise.all([
     taxReport(month, now),
     taxKey(),
