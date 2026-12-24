@@ -56,6 +56,8 @@ export type LeadCardData = {
   activities: Activity[];
   meetings: MeetingItem[];
   tasks: TaskItem[];
+  /** the person's own client list, in its order: the card moves within it when it was not opened from a list */
+  listIds: string[];
   score: ScoreView | null;
 };
 
@@ -125,7 +127,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
 
   return (
     <section>
-      <LeadNav leadId={lead.id} />
+      <LeadNav leadId={lead.id} fallback={{ ids: lead.listIds, back: "/leads" }} />
       <div className="lead-head">
         <span className={"av lg" + (lead.ownerName ? "" : " ghost")}>{initials(lead.name)}</span>
         <div className="who">

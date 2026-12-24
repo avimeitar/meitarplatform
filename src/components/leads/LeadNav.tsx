@@ -6,13 +6,14 @@ import { useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
 
 // The list a client card was opened from (the clients in it, in their order, and its address with the filters),
-// kept in this tab so the card can move to the client before or after without going back to the list.
+// kept in this browser (also for a card opened in a new tab) so the card can move to the client before or after
+// without going back to the list. A card opened from anywhere else moves within the person's own client list.
 const KEY = "meitar.lead-list";
 type Stored = { ids: string[]; back: string };
 
 export function rememberLeadList(ids: string[], back: string) {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify({ ids: ids.slice(0, 500), back } satisfies Stored));
+    localStorage.setItem(KEY, JSON.stringify({ ids: ids.slice(0, 500), back } satisfies Stored));
   } catch {
     // private browsing: the card simply shows no arrows
   }
@@ -20,7 +21,7 @@ export function rememberLeadList(ids: string[], back: string) {
 
 function readList(): Stored | null {
   try {
-    const v = JSON.parse(sessionStorage.getItem(KEY) || "null") as Stored | null;
+    const v = JSON.parse(localStorage.getItem(KEY) || "null") as Stored | null;
     return v && Array.isArray(v.ids) && typeof v.back === "string" && v.back.startsWith("/") ? v : null;
   } catch {
     return null;
@@ -28,10 +29,11 @@ function readList(): Stored | null {
 }
 
 /** "לכל הלקוחות" back to the same list and filters, and the previous and next client in it. */
-export function LeadNav({ leadId }: { leadId: string }) {
+export function LeadNav({ leadId, fallback }: { leadId: string; fallback: { ids: string[]; back: string } }) {
   const router = useRouter();
-  const [list, setList] = useState<Stored | null>(null);
-  useEffect(() => setList(readList()), [leadId]);
+  const [stored, setStored] = useState<Stored | null>(null);
+  useEffect(() => setStored(readList()), [leadId]);
+  const list = stored?.ids.includes(leadId) ? stored : fallback.ids.includes(leadId) ? fallback : null;
 
   const at = list ? list.ids.indexOf(leadId) : -1;
   const prev = at > 0 ? list!.ids[at - 1] : null;

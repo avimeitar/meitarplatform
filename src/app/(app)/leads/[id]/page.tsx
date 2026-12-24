@@ -10,6 +10,7 @@ import { formatPhone } from "@/lib/phone";
 import { OPT_OUT_LABEL } from "@/lib/whatsapp/optout";
 import { NA_STEPS, NO_ANSWER } from "@/lib/flows";
 import { can, isManagement, requirePageUser } from "@/lib/session";
+import { leadsQuery } from "@/lib/crm/leadViews";
 import { LeadCard, type LeadCardData } from "./LeadCard";
 
 export const metadata = { title: "כרטיס לקוח" };
@@ -32,12 +33,15 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   });
   if (!l || (!can(u, "leads.view_all") && l.ownerId !== u.id)) notFound();
   const chats = can(u, "whatsapp.chat");
-  const [tasks, projects, people, chat, flow] = await Promise.all([
+  // the person's own client list, as "לקוחות" shows it first: the card's previous and next when not opened from a list
+  const list = leadsQuery(u, {});
+  const [tasks, projects, people, chat, flow, listRows] = await Promise.all([
     prisma.task.findMany({ where: openTaskWhere({ leadId: l.id }), orderBy: { dueAt: "asc" }, include: { user: { select: { name: true } }, lead: { select: { name: true } } } }),
     prisma.project.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true } }),
     prisma.user.findMany({ where: { active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     chats ? prisma.waChat.findUnique({ where: { leadId: l.id }, select: { unread: true } }) : null,
     prisma.leadFlow.findFirst({ where: { leadId: l.id, kind: NO_ANSWER, status: "ACTIVE" }, select: { step: true, nextAt: true } }),
+    prisma.lead.findMany({ where: list.where, orderBy: list.orderBy, take: 500, select: { id: true } }),
   ]);
   const data: LeadCardData = {
     id: l.id,
@@ -77,6 +81,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       canEdit: m.setById === u.id || m.hostId === u.id || l.ownerId === u.id || can(u, "meetings.manage_all"),
     })),
     tasks: tasks.map(taskRow),
+    listIds: listRows.map((r) => r.id),
     // the client's level: system administrators only
     score: isManagement(u) ? l.score : null,
   };
