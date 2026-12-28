@@ -287,7 +287,7 @@ export async function logCallback(tx: Tx, rec: Recorder, leadId: string, by: By,
   return `נשמר: לחזור ל${lead.name.split(/\s+/)[0]} ${label}. תופיע לך תזכורת`;
 }
 
-export async function logLost(tx: Tx, rec: Recorder, leadId: string, by: By, reason: string, fromCall: boolean, sub?: ExtraStatus | null): Promise<string> {
+export async function logLost(tx: Tx, rec: Recorder, leadId: string, by: By, reason: string | null, fromCall: boolean, sub?: ExtraStatus | null): Promise<string> {
   await lockLead(tx, leadId);
   const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
   if (fromCall) await addActivity(tx, rec, leadId, { kind: "call", text: "שיחה יוצאת: היה מענה", userId: by.id });
@@ -302,7 +302,7 @@ export async function logLost(tx: Tx, rec: Recorder, leadId: string, by: By, rea
     await addActivity(tx, rec, leadId, { kind: "meeting", text: `הפגישה של ${meetingWhen(m.startAt)} בוטלה`, auto: "הלקוח סומן ״לא רלוונטי״", userId: by.id });
   }
   const cancelled = future.length === 0 ? "" : future.length === 1 ? ". הפגישה שנקבעה בוטלה" : `. ${future.length} פגישות שנקבעו בוטלו`;
-  return sub ? `סומן ״${sub.name}״${cancelled}` : `סומן ״לא רלוונטי״: ${reason}${cancelled}`;
+  return sub ? `סומן ״${sub.name}״${cancelled}` : `סומן ״לא רלוונטי״${reason ? `: ${reason}` : ""}${cancelled}`;
 }
 
 // ---------------------------------------------------------------- meetings

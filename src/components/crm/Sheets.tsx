@@ -115,6 +115,10 @@ export function OutcomeSheet({ lead, meetingId, onDone }: { lead: SheetLead; mee
     return (
       <div className="sheet-body">
         <Back onClick={() => setStep("1")} />
+        <button type="button" className="btn primary block" disabled={busy} onClick={() => finish(lostAction(lead.id, null, true))}>
+          לסמן ״לא רלוונטי״ בלי סיבה
+        </button>
+        <p className="muted">או לבחור סיבה:</p>
         <div className="chips">
           {reasons.map((r) => (
             <button key={r} type="button" disabled={busy} onClick={() => finish(lostAction(lead.id, r, true))}>
@@ -143,7 +147,7 @@ export function OutcomeSheet({ lead, meetingId, onDone }: { lead: SheetLead; mee
         <Opt icon="cal" tone="good" title="קבענו פגישה" sub="בוחרים יום ושעה" disabled={busy} onClick={() => setStep("meet")} />
         <Opt icon="clock" title="לחזור אחר כך" sub="בוחרים מתי" disabled={busy} onClick={() => setStep("later")} />
         <Opt icon="phone-x" tone="warn" title="אין מענה" sub="נזכיר לך לנסות שוב בעוד שעתיים" disabled={busy} onClick={() => finish(noAnswerAction(lead.id))} />
-        <Opt icon="x" tone="bad" title="לא רלוונטי" sub="בוחרים סיבה" disabled={busy} onClick={() => setStep("lost")} />
+        <Opt icon="x" tone="bad" title="לא רלוונטי" sub="סיבה אם רוצים, לא חובה" disabled={busy} onClick={() => setStep("lost")} />
       </div>
     </div>
   );

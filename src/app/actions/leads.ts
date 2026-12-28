@@ -120,11 +120,12 @@ export async function callbackAction(leadId: string, later: string): Promise<Act
   });
 }
 
-export async function lostAction(leadId: string, reason: string, fromCall = true): Promise<ActionResult> {
+/** "לא רלוונטי": the reason is not required; one from the list is kept when it is given. */
+export async function lostAction(leadId: string, reason: string | null, fromCall = true): Promise<ActionResult> {
   return run(async () => {
     const u = await requireActionUser("leads.edit");
     const lead = await leadFor(u, leadId);
-    const r = (await getLists()).reasons.some((x) => x.label === reason) ? reason : "אחר";
+    const r = reason && (await getLists()).reasons.some((x) => x.label === reason) ? reason : null;
     const { result, undoId } = await withUndo(u.id, "סימון ״לא רלוונטי״", (tx, rec) => crm.logLost(tx, rec, lead.id, by(u), r, fromCall));
     refresh();
     return { message: result, undoId };
@@ -280,7 +281,13 @@ export async function setLeadStatusAction(leadId: string, status: string, reason
       return { message: result, undoId };
     }
     if (status === "lost") {
-      const r = (await getLists()).reasons.some((x) => x.label === reason) ? (reason as string) : "אחר";
+      // no reason needed; one picked afterwards is added to the status
+      const r = reason && (await getLists()).reasons.some((x) => x.label === reason) ? reason : null;
+      if (lead.status === "lost" && r) {
+        const { undoId } = await withUndo(u.id, "סיבה ל״לא רלוונטי״", (tx, rec) => crm.setLeadStatus(tx, rec, lead.id, "lost", u.id, { reason: r }));
+        refresh();
+        return { message: `נוספה סיבה: ${r}`, undoId };
+      }
       const { result, undoId } = await withUndo(u.id, "סימון ״לא רלוונטי״", (tx, rec) => crm.logLost(tx, rec, lead.id, by(u), r, false));
       refresh();
       return { message: result, undoId };
@@ -373,6 +380,26 @@ export async function addNoteAction(leadId: string, text: string): Promise<Actio
     const { undoId } = await withUndo(u.id, "הוספת הערה", (tx, rec) => crm.addActivity(tx, rec, lead.id, { kind: "note", text: t, userId: u.id }));
     refresh();
     return { message: "ההערה נשמרה", undoId };
+  });
+}
+
+/** A note's words, fixed by anyone who can work on the client. */
+export async function updateNoteAction(activityId: string, text: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("leads.edit");
+    const a = await prisma.activity.findUnique({ where: { id: String(activityId) } });
+    if (!a || a.kind !== "note") throw new ActionError("ההערה לא נמצאה");
+    await leadFor(u, a.leadId);
+    const t = String(text ?? "").trim();
+    if (!t) throw new ActionError("צריך לכתוב משהו בהערה");
+    if (t.length > 4000) throw new ActionError("ההערה ארוכה מדי");
+    if (t === a.text) return { message: "לא היה מה לשנות" };
+    const { undoId } = await withUndo(u.id, "עריכת הערה", async (tx, rec) => {
+      await rec.before("activity", a.id, ["text"]);
+      await tx.activity.update({ where: { id: a.id }, data: { text: t } });
+    });
+    refresh();
+    return { message: "ההערה עודכנה", undoId };
   });
 }
 
@@ -470,6 +497,33 @@ export async function taskDoneAction(taskId: string, done: boolean): Promise<Act
     const { undoId } = await withUndo(u.id, done ? "סימון משימה כבוצעה" : "החזרת משימה", (tx, rec) => crm.setTaskDone(tx, rec, t.id, done, by(u)));
     refresh();
     return { message: (done ? "בוצע: " : "חזר לפתוחות: ") + t.title, undoId };
+  });
+}
+
+/** A task's words and time, changed by its owner, a manager, or anyone who can work on its client. */
+export async function updateTaskAction(taskId: string, title: string, day: string, time: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser();
+    const t = await prisma.task.findUnique({ where: { id: String(taskId) } });
+    if (!t) throw new ActionError("המשימה לא נמצאה");
+    if (t.userId !== u.id && t.leadId) await leadFor(u, t.leadId);
+    else if (t.userId !== u.id && !can(u, "tasks.assign")) throw new ActionError("אפשר לערוך רק משימות שלך, או משימות על לקוח");
+    const words = String(title ?? "").trim();
+    if (!words) throw new ActionError("צריך לכתוב מה המשימה", "title");
+    if (words.length > 300) throw new ActionError("המשימה ארוכה מדי", "title");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) throw new ActionError("צריך לבחור מתי", "day");
+    const [y, mo, d] = day.split("-").map(Number);
+    const [hh, mm] = time.split(":").map(Number);
+    const dueAt = new Date(y, mo - 1, d, hh, mm);
+    if (Number.isNaN(dueAt.getTime())) throw new ActionError("התאריך לא תקין", "day");
+    if (words === t.title && dueAt.getTime() === t.dueAt.getTime()) return { message: "לא היה מה לשנות" };
+    const { undoId } = await withUndo(u.id, "עריכת משימה", async (tx, rec) => {
+      await rec.before("task", t.id, ["title", "dueAt", "remindedAt"]);
+      // a new time reminds again
+      await tx.task.update({ where: { id: t.id }, data: { title: words, dueAt, ...(dueAt.getTime() !== t.dueAt.getTime() ? { remindedAt: null } : {}) } });
+    });
+    refresh();
+    return { message: "המשימה עודכנה", undoId };
   });
 }
 
