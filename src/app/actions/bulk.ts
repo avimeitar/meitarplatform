@@ -62,8 +62,7 @@ export async function bulkLeadsAction(target: unknown, input: z.input<typeof opS
     switch (raw.kind) {
       case "status": {
         const reasons = (await getLists()).reasons.map((r) => r.label);
-        if (raw.status === "lost" && !raw.reason) throw new ActionError("צריך לבחור סיבה", "reason");
-        op = { kind: "status", status: raw.status as LeadStatus, reason: raw.status === "lost" ? (reasons.includes(raw.reason ?? "") ? raw.reason : "אחר") : null };
+        op = { kind: "status", status: raw.status as LeadStatus, reason: raw.status === "lost" && raw.reason && reasons.includes(raw.reason) ? raw.reason : null };
         break;
       }
       case "owner": {

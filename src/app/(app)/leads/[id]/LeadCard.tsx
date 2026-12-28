@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { addNoteAction, addTaskAction, assignLeadAction, confirmMeetingAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
+import { useEffect, useState } from "react";
+import { addNoteAction, updateNoteAction, addTaskAction, assignLeadAction, confirmMeetingAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
 import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import { setConsentAction, setOptOutAction } from "@/app/actions/whatsapp";
 import { stopFlowAction } from "@/app/actions/leads";
@@ -86,7 +86,6 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
     .filter((m) => m.status === "set" && confDay(m.startAt, new Date(lead.renderedAt)))
     .sort((a, b) => a.startAt.localeCompare(b.startAt));
   const confirmedSoon = soon.find((m) => m.confirmed);
-  const [lostOpen, setLostOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("note");
   const [confirmDelete, setConfirmDelete] = useState(false);
   // the next meeting, for the WhatsApp message with its details
@@ -99,12 +98,63 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
 
   function setStatus(s: LeadStatus) {
     if (!perms.edit) return;
-    if (s === "lost") return setLostOpen((v) => !v);
-    setLostOpen(false);
     if (s === lead.status && s !== "noans" && !extra) return;
     if (s === "won") return sheets.won(sl);
+    // "לא רלוונטי" right away: a reason can be added after, and isn't required
     runner(setLeadStatusAction(lead.id, s));
   }
+
+  // every status on one line, in the order a client goes: the main stations, the ones beside them ("אין מענה",
+  // "לתאם מחדש", "לא רלוונטי"), "מאושר להיום/למחר" when a meeting is near, and the statuses a manager added, each after
+  // the one it stands on
+  type Station = { key: string; label: string; side?: boolean; tone?: string; note?: string | null; title?: string; disabled?: boolean; onClick: () => void; main?: number };
+  const toConfirm = soon.find((m) => !m.confirmed) ?? soon[0];
+  const base: Station[] = [
+    { key: "new", label: ST.new.l, note: fD(new Date(lead.createdAt)), onClick: () => setStatus("new"), main: 0 },
+    {
+      key: "noans",
+      label: ST.noans.l,
+      side: true,
+      tone: "t-noans",
+      note: lead.attempts > 0 ? (lead.attempts >= 3 ? `${lead.attempts} ניסיונות` : `ניסיון ${lead.attempts} מתוך 3`) : null,
+      title: lead.status === "noans" ? "לחיצה מתעדת עוד ניסיון בלי מענה" : undefined,
+      onClick: () => setStatus("noans"),
+    },
+    { key: "process", label: ST.process.l, onClick: () => setStatus("process"), main: 1 },
+    { key: "resched", label: ST.resched.l, side: true, tone: "t-resched", onClick: () => setStatus("resched") },
+    { key: "meet", label: ST.meet.l, onClick: () => setStatus("meet"), main: 2 },
+    ...(toConfirm
+      ? [
+          {
+            key: "conf",
+            label: CONF_LABEL[confDay(toConfirm.startAt, new Date(lead.renderedAt))!],
+            note: fT(new Date(toConfirm.startAt)),
+            disabled: !toConfirm.canEdit,
+            title: toConfirm.confirmed ? "לחיצה מבטלת את אישור ההגעה" : `אישור הגעה לפגישה ב-${fT(new Date(toConfirm.startAt))}`,
+            onClick: () => runner(confirmMeetingAction(toConfirm.id, !toConfirm.confirmed)),
+          } as Station,
+        ]
+      : []),
+    { key: "held", label: ST.held.l, onClick: () => setStatus("held"), main: 3 },
+    { key: "follow", label: ST.follow.l, onClick: () => setStatus("follow"), main: 4 },
+    { key: "won", label: ST.won.l, onClick: () => setStatus("won"), main: 5 },
+    { key: "lost", label: ST.lost.l, side: true, tone: "t-lost", note: lead.status === "lost" && !extra ? lead.lostReason : null, onClick: () => setStatus("lost") },
+  ];
+  const axis: Station[] = [];
+  for (const st of base) {
+    axis.push(st);
+    for (const x of leadExtra.filter((e) => e.base === st.key))
+      axis.push({ key: `x:${x.id}`, label: x.name, side: true, tone: `t-${x.base}`, title: `מתנהג כמו ״${ST[x.base as LeadStatus]?.l ?? x.base}״`, onClick: () => extra?.id !== x.id && runner(setLeadStatusAction(lead.id, extraValue(x.id))) });
+  }
+  const currentKey = extra ? `x:${extra.id}` : status === "meet" && confirmedSoon ? "conf" : status;
+  const ci = axis.findIndex((x) => x.key === currentKey);
+  const lostNow = status === "lost";
+  // a client marked not relevant: the stations reached before stay filled
+  const reached = (x: Station) => x.main != null && x.main <= anchor;
+  // on a phone the line scrolls sideways: show where the client is
+  useEffect(() => {
+    document.querySelector(".metro.all li.current")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [currentKey]);
 
   const [deleting, setDeleting] = useState(false);
   async function remove() {
@@ -193,92 +243,25 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
       )}
 
       <div className="panel line-panel">
-        <ol className="metro" aria-label="שלב הלקוח. לחיצה על תחנה משנה את הסטטוס">
-          {MAIN.map((s, i) => {
-            const cls = mi >= 0 ? (i < mi ? "done" : i === mi ? "current" : "todo") : i <= anchor ? "done" : "todo";
+        <ol className="metro all" aria-label="סטטוס הלקוח. לחיצה על תחנה משנה את הסטטוס">
+          {axis.map((x, i) => {
+            const cls = i === ci ? "current" : i < ci ? (x.side ? (lostNow ? "todo m-side" : "m-pass m-side") : lostNow && !reached(x) ? "todo" : "done") : x.side ? "todo m-side" : "todo";
             return (
-              <li key={s} className={cls}>
-                <button type="button" className="stbtn" disabled={!perms.edit} aria-current={cls === "current" ? "step" : undefined} onClick={() => setStatus(s)}>
+              <li key={x.key} className={cls + (x.tone ? " " + x.tone : "")}>
+                <button type="button" className="stbtn" disabled={!perms.edit || x.disabled} aria-current={i === ci ? "step" : undefined} title={x.title} onClick={x.onClick}>
                   <span className="dot" />
-                  <span className="lbl">{ST[s].l}</span>
-                  <small>{s === "new" ? fD(new Date(lead.createdAt)) : " "}</small>
+                  <span className="lbl">{x.label}</span>
+                  <small>{x.note ?? " "}</small>
                 </button>
               </li>
             );
           })}
         </ol>
-        <div className="exits">
-          <span className="muted">מצב אחר:</span>
-          {(["noans", "resched", "lost"] as LeadStatus[]).map((s) => {
-            const on = lead.status === s;
-            return (
-              <button key={s} type="button" className={"exit " + (on ? "on " + ST[s].c : "")} aria-pressed={on && s !== "noans"} disabled={!perms.edit} onClick={() => setStatus(s)}>
-                {/* already "אין מענה": the button logs one more try, and says so */}
-                {on && s === "noans" ? "עוד ניסיון בלי מענה" : ST[s].l}
-                {on && s === "lost" && lead.lostReason && !extra ? `: ${lead.lostReason}` : ""}
-              </button>
-            );
-          })}
-          {soon.map((m) => {
-            const day = confDay(m.startAt, new Date(lead.renderedAt))!;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                className={"exit " + (m.confirmed ? "on m-ok" : "")}
-                aria-pressed={m.confirmed}
-                disabled={!perms.edit || !m.canEdit}
-                title={m.confirmed ? "לחיצה מבטלת את אישור ההגעה" : `אישור הגעה לפגישה ב-${fT(new Date(m.startAt))}`}
-                onClick={() => runner(confirmMeetingAction(m.id, !m.confirmed))}
-              >
-                {CONF_LABEL[day]}
-              </button>
-            );
-          })}
-          {lead.attempts > 0 && (
-            <span className="att">
-              <Icon name="phone-x" />
-              {lead.attempts >= 3 ? `${lead.attempts} ניסיונות בלי מענה` : `ניסיון ${lead.attempts} מתוך 3 בלי מענה`}
-            </span>
-          )}
-        </div>
-        {leadExtra.length > 0 && (
-          <div className="exits">
-            <span className="muted">סטטוס שלכם:</span>
-            {leadExtra.map((x) => {
-              const on = extra?.id === x.id;
-              return (
-                <button
-                  key={x.id}
-                  type="button"
-                  className={"exit " + (on ? "on " + (ST[x.base as LeadStatus]?.c ?? "") : "")}
-                  aria-pressed={on}
-                  disabled={!perms.edit}
-                  title={`מתנהג כמו ״${ST[x.base as LeadStatus]?.l ?? x.base}״`}
-                  onClick={() => {
-                    if (on) return;
-                    setLostOpen(false);
-                    runner(setLeadStatusAction(lead.id, extraValue(x.id)));
-                  }}
-                >
-                  {x.name}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {lostOpen && (
-          <div className="reasons" role="group" aria-label="סיבה">
+        {lead.status === "lost" && !extra && perms.edit && (
+          <div className="reasons" role="group" aria-label="סיבה, לא חובה">
+            <span className="muted">{lead.lostReason ? "הסיבה:" : "סיבה (לא חובה):"}</span>
             {reasons.map((r) => (
-              <button
-                key={r}
-                type="button"
-                className={lead.lostReason === r ? "on" : ""}
-                onClick={() => {
-                  setLostOpen(false);
-                  runner(setLeadStatusAction(lead.id, "lost", r));
-                }}
-              >
+              <button key={r} type="button" className={lead.lostReason === r ? "on" : ""} onClick={() => lead.lostReason !== r && runner(setLeadStatusAction(lead.id, "lost", r))}>
                 {r}
               </button>
             ))}
@@ -374,7 +357,13 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
                 <span className="ev-ic">
                   <Icon name={EV_ICON[e.kind] ?? "note"} />
                 </span>
-                {e.kind === "wa" ? <div className={"bubble " + (e.direction === "in" ? "in" : "out")}>{e.text}</div> : <p>{e.text}</p>}
+                {e.kind === "wa" ? (
+                  <div className={"bubble " + (e.direction === "in" ? "in" : "out")}>{e.text}</div>
+                ) : e.kind === "note" && perms.edit ? (
+                  <NoteText id={e.id} text={e.text} />
+                ) : (
+                  <p>{e.text}</p>
+                )}
                 {e.tags.length > 0 && (
                   <div className="tags" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
                     {e.tags.map((t, i) => (
@@ -400,6 +389,52 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
         </div>
       </div>
     </section>
+  );
+}
+
+/** A note on the timeline, with its words changed in place. */
+function NoteText({ id, text }: { id: string; text: string }) {
+  const runner = useRunner();
+  const [edit, setEdit] = useState(false);
+  const [v, setV] = useState(text);
+  const [busy, setBusy] = useState(false);
+  if (!edit)
+    return (
+      <p className="note-text">
+        {text}
+        <button
+          type="button"
+          className="linkbtn note-edit"
+          onClick={() => {
+            setV(text);
+            setEdit(true);
+          }}
+        >
+          עריכה
+        </button>
+      </p>
+    );
+  return (
+    <form
+      className="note-edit-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        const r = await runner(updateNoteAction(id, v));
+        setBusy(false);
+        if (r.ok) setEdit(false);
+      }}
+    >
+      <textarea value={v} onChange={(e) => setV(e.target.value)} rows={3} maxLength={4000} aria-label="ההערה" autoFocus />
+      <div className="row-end">
+        <button type="button" className="btn ghost sm" onClick={() => setEdit(false)}>
+          ביטול
+        </button>
+        <button type="submit" className="btn primary sm" disabled={busy || !v.trim()}>
+          {busy ? "שומרים…" : "שמירה"}
+        </button>
+      </div>
+    </form>
   );
 }
 

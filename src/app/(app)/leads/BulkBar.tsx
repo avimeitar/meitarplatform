@@ -138,7 +138,6 @@ function BulkSheet({ kind, count, target, lists, onDone }: { kind: Exclude<Kind,
     switch (kind) {
       case "status":
         if (!v) return setErr("צריך לבחור סטטוס");
-        if (v === "lost" && !reason) return setErr("צריך לבחור סיבה");
         return go(bulkLeadsAction(target, { kind: "status", status: v, reason: v === "lost" ? reason : null }));
       case "owner":
         if (!v) return setErr("צריך לבחור למי");
@@ -192,7 +191,7 @@ function BulkSheet({ kind, count, target, lists, onDone }: { kind: Exclude<Kind,
             <label className="fld">
               <span className="req">למה לא רלוונטי</span>
               <select value={reason} onChange={(e) => setReason(e.target.value)}>
-                <option value="">בוחרים סיבה</option>
+                <option value="">בלי סיבה (לא חובה)</option>
                 {lists.reasons.map((r) => (
                   <option key={r} value={r}>
                     {r}

@@ -201,6 +201,17 @@ d("CRM rules on a real database", () => {
     expect((await prisma.meeting.findUniqueOrThrow({ where: { id: m.id } })).status).toBe("cancel");
   });
 
+  it("not relevant needs no reason, and one can be added after", async () => {
+    const { leadId } = await newLead("+972500000208");
+    const { result: msg } = await undo.withUndo(by.id, "lost", (tx, rec) => crm.logLost(tx, rec, leadId, by, null, false));
+    expect(msg).toBe("סומן ״לא רלוונטי״");
+    let lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect([lead.status, lead.lostReason]).toEqual(["lost", null]);
+    await undo.withUndo(by.id, "reason", (tx, rec) => crm.setLeadStatus(tx, rec, leadId, "lost", by.id, { reason: "אין עניין" }));
+    lead = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    expect(lead.lostReason).toBe("אין עניין");
+  });
+
   it("an open lead with no date to come back to stays in the queue", async () => {
     const { leadId } = await newLead("+972500000205");
     await undo.withUndo(by.id, "process", (tx, rec) => crm.setLeadStatus(tx, rec, leadId, "process", by.id));
