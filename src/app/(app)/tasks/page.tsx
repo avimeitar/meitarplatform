@@ -15,9 +15,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const u = await requirePageUser();
   const sp = await searchParams;
   const canOthers = can(u, "tasks.assign");
+  // a task for someone else, without seeing everyone's tasks
+  const canGive = canOthers || can(u, "tasks.give");
   const today = sod(new Date());
   const f = ["open", "late", "today", "done"].includes(sp.f ?? "") ? (sp.f as string) : "open";
-  const people = canOthers ? await prisma.user.findMany({ where: { active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
+  const people = canGive ? await prisma.user.findMany({ where: { active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
   const userId = canOthers ? (sp.user && people.some((p) => p.id === sp.user) ? sp.user : sp.user === "all" ? null : null) : u.id;
   const who: Prisma.TaskWhereInput = userId ? { userId } : {};
   const where: Prisma.TaskWhereInput =
@@ -45,7 +47,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         </div>
         <div className="head-actions">
           <PushButton />
-          <NewTaskButton people={people} meId={u.id} canAssign={canOthers} />
+          <NewTaskButton people={people} meId={u.id} canAssign={canGive} />
         </div>
       </div>
       <div className="toolbar">

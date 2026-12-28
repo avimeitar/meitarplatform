@@ -24,6 +24,16 @@ export async function ensureBaseData(): Promise<void> {
       await prisma.role.update({ where: { id: existing.id }, data: { locked: true } });
     }
   }
+  // permissions added later, given once to the roles that work on clients: moving a client to someone else, a task for someone else
+  const ADDED = "roles.added.transfer";
+  if (!(await prisma.setting.findUnique({ where: { key: ADDED } }))) {
+    for (const r of await prisma.role.findMany({ where: { locked: false } })) {
+      if (!r.permissions.includes("leads.edit")) continue;
+      const more = ["leads.transfer", "tasks.give"].filter((p) => !r.permissions.includes(p));
+      if (more.length) await prisma.role.update({ where: { id: r.id }, data: { permissions: [...r.permissions, ...more] } });
+    }
+    await setFlag(ADDED, true);
+  }
   if (!(await prisma.setting.findUnique({ where: { key: REQUIRE_CODE } }))) await applyRequireCode(false);
   if (!(await prisma.setting.findUnique({ where: { key: LOCKED } }))) await setFlag(LOCKED, false);
   if ((await prisma.project.count()) === 0) {
