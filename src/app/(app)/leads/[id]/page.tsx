@@ -99,7 +99,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         lead={data}
         projects={projects}
         people={people}
-        perms={{ edit: can(u, "leads.edit"), assign: can(u, "leads.assign"), del: can(u, "leads.delete"), assignTasks: can(u, "tasks.assign") }}
+        perms={{ edit: can(u, "leads.edit"), assign: can(u, "leads.assign") || can(u, "leads.transfer"), del: can(u, "leads.delete"), assignTasks: can(u, "tasks.assign") || can(u, "tasks.give") }}
         meId={u.id}
       />
     </>

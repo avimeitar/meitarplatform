@@ -1,5 +1,6 @@
 "use server";
 
+import { sendToUser } from "@/lib/push";
 import { joinCars, MAX_CARS, splitCars } from "@/lib/crm/cars";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -301,7 +302,8 @@ export async function setLeadStatusAction(leadId: string, status: string, reason
 
 export async function assignLeadAction(leadId: string, ownerId: string | null): Promise<ActionResult> {
   return run(async () => {
-    const u = await requireActionUser("leads.assign");
+    const u = await requireActionUser();
+    if (!can(u, "leads.assign") && !can(u, "leads.transfer")) throw new ActionError("אין לך הרשאה להעביר לקוחות");
     const lead = await leadFor(u, leadId);
     let target: string | null = null;
     if (ownerId) {
@@ -312,6 +314,8 @@ export async function assignLeadAction(leadId: string, ownerId: string | null): 
     const { undoId } = await withUndo(u.id, "שיוך לקוח", (tx, rec) => crm.assignLead(tx, rec, lead.id, target, by(u)));
     refresh();
     const name = target ? (await prisma.user.findUnique({ where: { id: target }, select: { name: true } }))?.name : null;
+    // whoever gets the client from someone else hears about it
+    if (target && target !== u.id) void sendToUser(target, { title: "הועבר אליך לקוח", body: `${u.name} העביר/ה אליך את ${lead.name}`, url: `/leads/${lead.id}`, tag: `lead-${lead.id}` }).catch(() => {});
     return { message: name ? `הלקוח שויך ל${name}` : "השיוך הוסר", undoId };
   });
 }
@@ -463,7 +467,7 @@ export async function addTaskAction(input: z.input<typeof taskSchema>): Promise<
     const p = taskSchema.parse(input);
     let assignee = u.id;
     if (p.userId && p.userId !== u.id) {
-      if (!can(u, "tasks.assign")) throw new ActionError("אין לך הרשאה לתת משימות לאחרים");
+      if (!can(u, "tasks.assign") && !can(u, "tasks.give")) throw new ActionError("אין לך הרשאה לתת משימות לאחרים");
       const t = await prisma.user.findFirst({ where: { id: p.userId, active: true, deletedAt: null } });
       if (!t) throw new ActionError("המשתמש שנבחר לא פעיל");
       assignee = t.id;
@@ -482,6 +486,7 @@ export async function addTaskAction(input: z.input<typeof taskSchema>): Promise<
     );
     refresh();
     const name = assignee === u.id ? null : (await prisma.user.findUnique({ where: { id: assignee }, select: { name: true } }))?.name;
+    if (assignee !== u.id) void sendToUser(assignee, { title: `משימה חדשה מ${u.name}`, body: p.title, url: p.leadId ? `/leads/${p.leadId}` : "/tasks", tag: `task-from-${u.id}` }).catch(() => {});
     return { message: name ? `המשימה נוספה ל${name}` : "המשימה נוספה", undoId };
   });
 }
