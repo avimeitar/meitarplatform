@@ -1487,6 +1487,22 @@ d("the messages to a client who didn't answer, on a real database", () => {
     expect((await prisma.lead.findUniqueOrThrow({ where: { id: l.id } })).status).toBe("process");
   });
 
+  it("״כן, אשמח לפרטים״ on a marketing message brings a closed client back, to an active rep, with a task; ״לא כרגע״ is noted", async () => {
+    const gone = await prisma.user.create({ data: { id: "u-left-rep", name: "נציגה שעזבה", email: "left@users.meitar.invalid", roleId: (await prisma.role.findFirstOrThrow({ where: { key: "agent" } })).id, active: false } });
+    const l = await prisma.lead.create({ data: { name: "רון לוי", phone: "+972500000309", source: "פייסבוק", status: "lost", lostReason: "אין עניין", ownerId: gone.id } });
+    await inbound.takeDelivery(delivery("972500000309", { id: "wamid.MK1", type: "button", button: { text: "כן, אשמח לפרטים", payload: "ACT:details" } }));
+    const back = await prisma.lead.findUniqueOrThrow({ where: { id: l.id } });
+    expect(back.status).toBe("new");
+    expect(back.ownerId).not.toBe(gone.id);
+    const task = await prisma.task.findFirstOrThrow({ where: { leadId: l.id, auto: "details", done: false } });
+    expect(task.userId).toBe(back.ownerId);
+    expect((await sentTo(l.id)).at(-1)?.text).toMatch(/^מעולה, תודה!/);
+    const o = await prisma.lead.create({ data: { name: "גל", phone: "+972500000310", source: "פייסבוק", status: "lost" } });
+    await inbound.takeDelivery(delivery("972500000310", { id: "wamid.MK2", type: "button", button: { text: "לא כרגע", payload: "ACT:notnow" } }));
+    expect(await prisma.activity.count({ where: { leadId: o.id, kind: "note", text: { contains: "לא כרגע" } } })).toBe(1);
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("lost");
+  });
+
   it("the day before a meeting: the template by the car number, and the client's answers confirm, record the car or ask for a new time", async () => {
     const { READY } = await import("@/lib/whatsapp/ready");
     const mk = async (k: "dayCar" | "dayNoCar") => (await prisma.waTemplate.create({ data: { name: `rem_${k}`, title: READY[k].title, category: "UTILITY", status: "APPROVED", body: READY[k].body, buttons: READY[k].buttons, examples: READY[k].examples } })).id;

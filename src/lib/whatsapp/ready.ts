@@ -9,7 +9,7 @@ const ANSWERS = [
   { kind: "reply", text: "כבר לא רלוונטי", act: "lost" },
 ] as const;
 
-export type ReadyKey = "na1" | "na2" | "na3" | "welcome" | "meetSet" | "dayCar" | "dayNoCar" | "morning";
+export type ReadyKey = "na1" | "na2" | "na3" | "welcome" | "meetSet" | "dayCar" | "dayNoCar" | "morning" | "metroPt";
 
 /** The office: Waze to Global Tower A, Yitzhak Rabin 1, Petah Tikva (the link the office gave). */
 export const WAZE_URL =
@@ -92,6 +92,21 @@ export const READY: Record<ReadyKey, TplContent> = {
       "🚗 החניון שלנו נפתח אוטומטית לפי מספר הרכב. שלחו לנו כאן את מספר הרכב שלכם ונרשום אותו.\nלא צריכים חנייה? לחצו ״לא צריך חנייה״.\n\n" +
       "כדי לאשר הגעה השיבו 1 או לחצו על הכפתור.\n{נציג}, קבוצת מיתר",
     buttons: [CONFIRM, { kind: "reply", text: "לא צריך חנייה", act: "noparking" }, RESCHEDULE],
+  }),
+  // marketing, to clients who asked about investing before: only those who agreed to marketing messages get it
+  metroPt: cleanContent({
+    title: "מטרו פתח תקווה: ללקוחות שהתעניינו בעבר",
+    category: "MARKETING",
+    body:
+      "פרסומת\n\nהיי {לקוח}, כאן קבוצת מיתר 👋\n" +
+      "לפני זמן מה התעניינת אצלנו בהשקעה בנדל״ן, ורצינו לעדכן אותך ראשון: יצאנו לדרך עם פרויקט חדש, *מטרו פתח תקווה* 🏙️\n\n" +
+      "רוצה שנחזור אליך עם כל הפרטים?",
+    footer: "להסרה מרשימת התפוצה לחצו על הכפתור",
+    buttons: [
+      { kind: "reply", text: "כן, אשמח לפרטים", act: "details" },
+      { kind: "reply", text: "לא כרגע", act: "notnow" },
+      { kind: "optout", text: "הסרה מהרשימה" },
+    ],
   }),
   morning: cleanContent({
     title: "תזכורת בבוקר הפגישה",
