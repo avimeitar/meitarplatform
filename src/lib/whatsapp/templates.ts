@@ -9,7 +9,7 @@ import { normalizePhone } from "@/lib/phone";
 export type TplCategory = "MARKETING" | "UTILITY";
 export type ButtonKind = "reply" | "optout" | "url" | "phone";
 /** What a quick reply does when the client taps it, beyond showing in the conversation. */
-export type ButtonAct = "call" | "when" | "lost" | "confirm" | "reschedule" | "noparking";
+export type ButtonAct = "call" | "when" | "lost" | "confirm" | "reschedule" | "noparking" | "details" | "notnow";
 export type TplButton = { kind: ButtonKind; text: string; url?: string; phone?: string; act?: ButtonAct };
 export type TplContent = {
   title: string;
@@ -51,6 +51,8 @@ export const BUTTON_ACTS: Record<ButtonAct, string> = {
   confirm: "אישור הגעה לפגישה (הסטטוס מתעדכן)",
   reschedule: "בקשה לשנות את מועד הפגישה",
   noparking: "לא צריך חנייה",
+  details: "רוצה פרטים (הלקוח חוזר לטיפול, ונפתחת משימה לנציג)",
+  notnow: "לא כרגע (נרשם בכרטיס)",
 };
 export const isButtonAct = (x: unknown): x is ButtonAct => typeof x === "string" && Object.prototype.hasOwnProperty.call(BUTTON_ACTS, x);
 /** The answers taps carry: "ACT:call", and from the choices that follow, "ACT:at:<time>" and "ACT:why:<n>". */

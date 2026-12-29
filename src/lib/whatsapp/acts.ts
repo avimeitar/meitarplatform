@@ -144,6 +144,31 @@ export async function takeAct(lead: Lead, chat: Chat, payload: string | null | u
     await sendText(chat, "תודה! אם משהו ישתנה, אנחנו כאן.");
     return "taken";
   }
+  // a client who asked about investing before, answering a marketing message
+  if (act === "details") {
+    const st = await prisma.lead.findUnique({ where: { id: lead.id }, select: { status: true, owner: { select: { active: true, deletedAt: true } } } });
+    // the client manager may have left: then whoever gets new clients (or the distribution)
+    const to = st?.owner && st.owner.active && !st.owner.deletedAt ? lead.ownerId : await prisma.$transaction((tx) => crm.newLeadOwner(tx));
+    if (st && (st.status === "lost" || st.status === "won" || st.status === "noans")) {
+      await prisma.$transaction((tx) => crm.setLeadStatus(tx, new Recorder(tx), lead.id, "new", null, { auto: "הלקוח ביקש פרטים בוואטסאפ, ולכן חזר לטיפול" }));
+    }
+    if (to) {
+      if (to !== lead.ownerId) await prisma.$transaction((tx) => crm.assignLead(tx, new Recorder(tx), lead.id, to, null));
+      const open = await prisma.task.findFirst({ where: { leadId: lead.id, auto: "details", done: false }, select: { id: true } });
+      if (!open) await prisma.task.create({ data: { leadId: lead.id, userId: to, title: `${lead.name} ביקש/ה פרטים בתגובה להודעה בוואטסאפ. להתקשר`, dueAt: now, auto: "details" } });
+    }
+    await prisma.lead.update({ where: { id: lead.id }, data: { nextAt: now } });
+    const rules = await getRules();
+    await sendText(chat, inHours(rules, now) ? "מעולה, תודה! נציג שלנו יחזור אליך בהקדם עם כל הפרטים." : `מעולה, תודה! נציג שלנו יחזור אליך ${openingWords(nextOpening(rules, now), now)} עם כל הפרטים.`);
+    return "taken";
+  }
+
+  if (act === "notnow") {
+    await prisma.activity.create({ data: { leadId: lead.id, kind: "note", text: "ענה/תה ״לא כרגע״ להודעה שיווקית בוואטסאפ" } });
+    await sendText(chat, "תודה על העדכון! אם משהו ישתנה, אנחנו כאן 🙂");
+    return "taken";
+  }
+
   if (act === "confirm" || act === "reschedule" || act === "noparking") return meetingAct(lead, chat, act, null, now);
   return null;
 }
