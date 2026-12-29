@@ -21,7 +21,12 @@ export const isAutoKey = (k: string): k is AutoKey => (AUTO_KEYS as readonly str
 
 /** What each automation does, for the screen. wa: it sends a WhatsApp template (and needs one picked). */
 export const AUTOS: Record<AutoKey, { title: string; when: string; wa: boolean; hint?: string }> = {
-  welcome: { title: "הודעת פתיחה לליד חדש", when: "מיד כשנכנס ליד חדש, בשעות השליחה", wa: true, hint: "למשל: שלום {לקוח}, קיבלנו את פנייתך לגבי {פרויקט}. {מנהל הלקוח} יחזור אליך בהקדם" },
+  welcome: {
+    title: "הודעת פתיחה לליד חדש",
+    when: "מיד כשנכנסת פנייה מטופס, מפייסבוק או מהאתר, בשעות השליחה",
+    wa: true,
+    hint: "לא יוצאת ללקוח שהוסיפו ידנית, ולא אם מישהו כבר טיפל בו עד שעות השליחה (שיחה, הודעה, פגישה, הערה או סטטוס). לקוח שפונה שוב מקבל אותה שוב, אבל לא יותר מפעם ב-30 יום",
+  },
   meetSet: { title: "אישור פגישה", when: "כשנקבעת פגישה או כשהמועד שלה משתנה", wa: true, hint: "צריכה לכלול את {יום} ואת {שעה}" },
   meetDayBefore: {
     title: "תזכורת יום לפני הפגישה",
@@ -223,11 +228,36 @@ const notImportedLead = { NOT: { inquiries: { some: { payload: { path: ["fireber
 
 const meetingSelect = { id: true, leadId: true, startAt: true, createdAt: true, updatedAt: true, carNumber: true, setBy: { select: { name: true } } } as const;
 
+/**
+ * The opening message, for each inquiry that came in by itself (a form, Facebook, the site), not one a person typed in
+ * while talking to the client. It waits for the sending hours, and is dropped if someone already handled the client by
+ * then: a call, a message, a meeting, a note or a new status. A client who asks again gets it again, but not twice in 30 days.
+ */
 async function welcome(ctx: Ctx) {
   const since = later(sinceOf(ctx.cfg.welcome), new Date(ctx.now.getTime() - 3 * DAY));
-  const leads = await prisma.lead.findMany({ where: { createdAt: { gte: since }, status: { notIn: ["lost", "won"] }, ...notImportedLead }, select: { id: true }, orderBy: { createdAt: "asc" }, take: 200 });
-  const done = await doneKeys(leads.map((l) => `welcome:${l.id}`));
-  await waStep(ctx, "welcome", leads.filter((l) => !done.has(`welcome:${l.id}`)).map((l) => ({ key: `welcome:${l.id}`, leadId: l.id, meetingAt: null })));
+  const inquiries = await prisma.inquiry.findMany({
+    where: { createdAt: { gte: since }, externalId: null, lead: { status: "new", ...notImportedLead } },
+    select: { id: true, leadId: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+    take: 300,
+  });
+  const items: Item[] = [];
+  const seen = new Set<string>();
+  for (const q of inquiries) {
+    if (seen.has(q.leadId)) continue;
+    // a person on the card since the inquiry came in (or who typed it in): they're already talking. Handing it to someone isn't
+    const touched = await prisma.activity.findFirst({ where: { leadId: q.leadId, userId: { not: null }, createdAt: { gte: new Date(q.createdAt.getTime() - 5000) }, NOT: { kind: "status", text: { startsWith: "הלקוח שויך" } } }, select: { id: true } });
+    if (touched) continue;
+    const first = await prisma.inquiry.findFirst({ where: { leadId: q.leadId }, orderBy: { createdAt: "asc" }, select: { id: true } });
+    const key = first?.id === q.id ? `welcome:${q.leadId}` : `welcome:${q.leadId}:${q.id}`;
+    // one opening message in 30 days, whichever inquiry it was for
+    const recent = await prisma.automationRun.findFirst({ where: { kind: "welcome", leadId: q.leadId, createdAt: { gte: new Date(ctx.now.getTime() - 30 * DAY) } }, select: { id: true } });
+    if (recent) continue;
+    seen.add(q.leadId);
+    items.push({ key, leadId: q.leadId, meetingAt: null });
+  }
+  const done = await doneKeys(items.map((i) => i.key));
+  await waStep(ctx, "welcome", items.filter((i) => !done.has(i.key)));
 }
 
 async function meetSet(ctx: Ctx) {

@@ -875,7 +875,8 @@ d("automations, campaign costs and Meta events on a real database", () => {
     mktId = (await prisma.waTemplate.create({ data: { name: "auto_m", title: "שיווק", category: "MARKETING", status: "APPROVED", body: "שלום {לקוח}, תודה שפנית" } })).id;
   });
 
-  const lead = (phone: string, x: Record<string, unknown> = {}) => prisma.lead.create({ data: { name: "דנה כהן", phone, source: "פייסבוק", createdAt: ago(30), ...x } });
+  const lead = (phone: string, x: Record<string, unknown> = {}) =>
+    prisma.lead.create({ data: { name: "דנה כהן", phone, source: "פייסבוק", createdAt: ago(30), ...x, inquiries: { create: { source: "פייסבוק", createdAt: (x.createdAt as Date) ?? ago(30) } } } });
 
   it("a welcome goes once to each new lead, and a marketing one skips a lead without consent", async () => {
     await auto.setAuto("welcome", { on: true, templateId: mktId }, ago(120));
@@ -892,6 +893,31 @@ d("automations, campaign costs and Meta events on a real database", () => {
     const act = await prisma.activity.findFirst({ where: { leadId: yes.id, kind: "wa" } });
     expect(act?.auto).toContain("אוטומציה");
     await auto.setAuto("welcome", { on: false, templateId: mktId });
+  });
+
+  it("the welcome skips a lead typed in by a person or already handled, and comes again for a new inquiry after 30 days", async () => {
+    await auto.setAuto("welcome", { on: true, templateId: tplId }, ago(120));
+    const agent = await prisma.user.findFirstOrThrow();
+    const typed = await lead("+972500000211");
+    await prisma.activity.create({ data: { leadId: typed.id, kind: "in", text: "לקוח חדש נוסף ידנית", userId: agent.id, createdAt: ago(30) } });
+    const called = await lead("+972500000212");
+    await prisma.activity.create({ data: { leadId: called.id, kind: "call", text: "שיחה יוצאת: היה מענה", userId: agent.id, createdAt: ago(10) } });
+    const handed = await lead("+972500000213");
+    await prisma.activity.create({ data: { leadId: handed.id, kind: "status", text: "הלקוח שויך לדנה", userId: agent.id, createdAt: ago(10) } });
+    await auto.runAutomations(now);
+    const sent = async (id: string) => (await prisma.automationRun.findMany({ where: { kind: "welcome", leadId: id } })).length;
+    expect([await sent(typed.id), await sent(called.id), await sent(handed.id)]).toEqual([0, 0, 1]);
+    // asks again the same day: nothing; 40 days later: again
+    await prisma.inquiry.create({ data: { leadId: handed.id, source: "אתר", createdAt: ago(5) } });
+    await auto.runAutomations(now);
+    expect(await sent(handed.id)).toBe(1);
+    const later = new Date(now.getTime() + 40 * 86400_000);
+    // the run is kept with the real clock's time: put it at the test's time
+    await prisma.automationRun.updateMany({ where: { kind: "welcome", leadId: handed.id }, data: { createdAt: now } });
+    await prisma.inquiry.create({ data: { leadId: handed.id, source: "אתר", createdAt: new Date(later.getTime() - 5 * 60_000) } });
+    await auto.runAutomations(later);
+    expect(await sent(handed.id)).toBe(2);
+    await auto.setAuto("welcome", { on: false, templateId: tplId });
   });
 
   it("a meeting gets its confirmation, again when moved, and no 2-hour reminder right after", async () => {
