@@ -6,7 +6,7 @@ import { run, type ActionResult } from "@/lib/action";
 import { audit } from "@/lib/audit";
 import { AUTOS, isAutoKey, setAuto } from "@/lib/automations";
 import { capiCheck, saveCapi } from "@/lib/capi";
-import { isCostKind, isMonth, setCost } from "@/lib/crm/campaigns";
+import { isCostKind, isMonth, setCost, setLeadPrice } from "@/lib/crm/campaigns";
 import { prisma } from "@/lib/db";
 import { ActionError, isManagement, requestIp, requireActionUser } from "@/lib/session";
 
@@ -78,6 +78,19 @@ export async function checkCapiAction(): Promise<ActionResult> {
 }
 
 const costInput = z.object({ kind: z.string(), name: z.string().trim().min(1, "צריך שם").max(200), month: z.string(), amount: z.number().int().min(0).max(100_000_000).nullable() });
+
+/** A source's price for each lead, from the month shown on: the month's cost is that times its leads. */
+export async function saveLeadPriceAction(input: unknown): Promise<ActionResult> {
+  return run(async () => {
+    const u = await admin();
+    const x = costInput.omit({ kind: true }).parse(input);
+    if (!isMonth(x.month)) throw new ActionError("חלק מהפרטים לא תקינים");
+    await setLeadPrice(x.name, x.month, x.amount);
+    await audit({ actorId: u.id, actorName: u.name, action: "campaigns.leadPrice", meta: x, ip: await requestIp() });
+    revalidatePath("/campaigns");
+    return { message: x.amount ? `המחיר לליד נשמר: ₪${x.amount.toLocaleString("he-IL")} לכל ליד מ״${x.name}״, מהחודש הזה והלאה` : `המחיר לליד של ״${x.name}״ הוסר מהחודש הזה והלאה` };
+  });
+}
 
 export async function saveCostAction(input: unknown): Promise<ActionResult> {
   return run(async () => {

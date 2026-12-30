@@ -1485,3 +1485,4 @@ a.cev,a.mev{text-decoration:none}
 .note-text .note-edit:hover{opacity:1;text-decoration:underline}
 .note-edit-form textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;resize:vertical}
 .note-edit-form .row-end{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.cc-from{display:block;margin-top:3px;font-size:var(--fs-1);color:var(--ink-3);white-space:nowrap}
