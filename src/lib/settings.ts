@@ -68,3 +68,18 @@ export async function applyRequireCode(on: boolean): Promise<void> {
   await setFlag(REQUIRE_CODE, on);
   await prisma.user.updateMany({ data: { twoFactorEnabled: on } });
 }
+
+/** Each person's own colors: only they see them. */
+export const THEMES = ["default", "pink"] as const;
+export type Theme = (typeof THEMES)[number];
+const themeKey = (userId: string) => `theme:${userId}`;
+
+export async function userTheme(userId: string): Promise<Theme> {
+  const row = await prisma.setting.findUnique({ where: { key: themeKey(userId) } });
+  return row?.value === "pink" ? "pink" : "default";
+}
+
+export async function setUserTheme(userId: string, theme: Theme): Promise<void> {
+  if (theme === "default") await prisma.setting.deleteMany({ where: { key: themeKey(userId) } });
+  else await prisma.setting.upsert({ where: { key: themeKey(userId) }, create: { key: themeKey(userId), value: theme }, update: { value: theme } });
+}

@@ -2,14 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { setMyChannelAction } from "@/app/actions/account";
+import { setMyChannelAction, setMyThemeAction } from "@/app/actions/account";
 import { useToast } from "@/components/ui/Overlays";
 import { useRunner } from "@/components/ui/useRunner";
 import { authErrorText, authPost } from "@/lib/auth-fetch";
 import { passwordProblem } from "@/lib/password";
 import { PushToggle } from "@/components/crm/PushToggle";
 
-export function AccountScreen({ name, roleName, phone, channel, channels, sessions }: { name: string; roleName: string; phone: string; channel: "sms" | "whatsapp"; channels: ("sms" | "whatsapp")[]; sessions: number }) {
+export function AccountScreen({ name, roleName, phone, channel, channels, sessions, theme }: { name: string; roleName: string; phone: string; channel: "sms" | "whatsapp"; channels: ("sms" | "whatsapp")[]; sessions: number; theme: "default" | "pink" }) {
   const toast = useToast();
   const runner = useRunner();
   const [cur, setCur] = useState("");
@@ -105,6 +105,23 @@ export function AccountScreen({ name, roleName, phone, channel, channels, sessio
           <h2>תזכורות בטלפון</h2>
           <p className="muted" style={{ marginBottom: 12 }}>כשמגיע הזמן של משימה, תופיע התראה בטלפון, גם כשהמערכת סגורה.</p>
           <PushToggle />
+        </div>
+        <div className="panel">
+          <h2>הצבעים שלי</h2>
+          <p className="muted" style={{ marginBottom: 12 }}>רק את/ה רואה את הצבעים שבוחרים כאן. לשאר הצוות המערכת נשארת כרגיל.</p>
+          <div className="theme-pick">
+            {(
+              [
+                ["default", "כחול מיתר", "#003278", "#0050E7"],
+                ["pink", "ורוד נסיכות 🌸", "#8E2463", "#D63384"],
+              ] as const
+            ).map(([k, label, a, b]) => (
+              <button key={k} type="button" className={k === theme ? "on" : ""} aria-pressed={k === theme} onClick={() => runner(setMyThemeAction(k))}>
+                <span className="sw" style={{ background: `linear-gradient(135deg, ${a} 50%, ${b} 50%)` }} />
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </section>
