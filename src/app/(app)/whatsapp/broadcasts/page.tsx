@@ -5,6 +5,7 @@ import { fD } from "@/lib/crm/dates";
 import { prisma } from "@/lib/db";
 import { can, requirePageUser } from "@/lib/session";
 import { countsOf, dailyLimit, emptyCounts, phoneState, usedToday } from "@/lib/whatsapp/broadcast";
+import { BRAKE, guardState } from "@/lib/whatsapp/guard";
 import { getRules, hoursText, inHours, nextOpening } from "@/lib/whatsapp/rules";
 import { NewBroadcastButton } from "../NewBroadcastButton";
 import { WaHead } from "../WaHead";
@@ -19,7 +20,8 @@ export default async function BroadcastsPage() {
   if (!can(u, "whatsapp.send")) redirect(can(u, "whatsapp.chat") ? "/whatsapp" : "/denied");
   const now = new Date();
   const month = new Date(now.getFullYear(), now.getMonth(), 1);
-  const [list, phone, used, rules, monthRows, optOuts] = await Promise.all([
+  const [guard, list, phone, used, rules, monthRows, optOuts] = await Promise.all([
+    guardState(),
     prisma.broadcast.findMany({ orderBy: { createdAt: "desc" }, take: 100, include: { template: { select: { title: true, category: true, status: true } } } }),
     phoneState(),
     usedToday(now),
@@ -67,6 +69,36 @@ export default async function BroadcastsPage() {
           דיוורים יוצאים {hoursText(rules)}
         </span>
       </div>
+      <details className={"panel wa-guard" + (phone.quality_rating === "RED" ? " red" : phone.quality_rating === "YELLOW" ? " yellow" : "")} open={phone.quality_rating === "RED" || phone.quality_rating === "YELLOW" || undefined}>
+        <summary>
+          <Icon name="lock" />
+          <b>שומר המספר פעיל</b>
+          <span className="muted">
+            {phone.quality_rating === "RED"
+              ? "האיכות נמוכה: הדיוורים עצורים עד שהיא תשתפר"
+              : phone.quality_rating === "YELLOW"
+                ? "האיכות בינונית: כדאי לשלוח פחות דיוורים כמה ימים"
+                : "שומר על המספר מחסימה, בלי שצריך לעשות כלום"}
+          </span>
+        </summary>
+        {guard.lastWhy && guard.lastAt && (
+          <p className="wa-guard-last">
+            <Icon name="alert" />
+            <span>
+              <b>{fD(new Date(guard.lastAt))}:</b> {guard.lastWhy}
+            </span>
+          </p>
+        )}
+        <ul>
+          <li>אם Meta מורידה את איכות המספר (לצהוב או לאדום) או מסמנת אותו באזהרה, כל הדיוורים נעצרים מיד. באדום אי אפשר להמשיך עד שהאיכות משתפרת.</li>
+          <li>
+            דיוור שבו יותר מ-{Math.round(BRAKE.optOut * 100)}% ביקשו הסרה, או ש-Meta לא העבירה יותר מ-{Math.round(BRAKE.pushback * 100)}% ממנו כי הלקוחות לא מעוניינים, נעצר אחרי {BRAKE.minSent} הודעות. אפשר להמשיך אותו ביד אחרי שבודקים.
+          </li>
+          <li>דיוור שיווקי נשלח רק ללקוחות שלא ביקשו הסרה, ובדרך כלל לא יותר מפעם בשבוע לאותו לקוח.</li>
+          <li>השליחה רק בשעות השליחה, ולא יותר מהמכסה היומית ש-Meta נותנת.</li>
+        </ul>
+        <p className="muted">טיפים: לשלוח רק ללקוחות שהתעניינו אצלנו, לכתוב קצר ואישי, לשים כפתור הסרה, ולא לשלוח לאותו לקוח יותר מדי.</p>
+      </details>
       {list.length > 0 && (
         <div className="kpis">
           <div className="kpi">

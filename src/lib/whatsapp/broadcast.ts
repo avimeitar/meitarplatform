@@ -14,6 +14,7 @@ import { chatFor, previewOf, requireConfig } from "./chat";
 import { waErrorInfo } from "./errors";
 import { PHONE_KEY } from "./inbound";
 import { setOptOut } from "./optout";
+import { brakeCheck, guardCheck, guardResume } from "./guard";
 import { getRules, inHours, nextOpening, type WaRules } from "./rules";
 import { cleanParam, fieldsOf, fillBody, isLeadField, leadField, leadValues, orderButtons, parseButtons, resolveParams, sendComponents, type Fill } from "./templates";
 
@@ -225,6 +226,8 @@ export async function pauseBroadcast(id: string, by: { name: string }): Promise<
 export async function resumeBroadcast(id: string): Promise<void> {
   const b = await prisma.broadcast.findUnique({ where: { id }, include: { template: { select: { status: true, title: true } } } });
   if (!b || b.status !== "PAUSED") throw new WaUserError("הדיוור לא עצור");
+  const blocked = await guardResume(id, b.pausedWhy);
+  if (blocked) throw new WaUserError(blocked);
   if (b.template?.status !== "APPROVED") throw new WaUserError(`התבנית ״${b.template?.title ?? ""}״ לא מאושרת כרגע ב-Meta, ולכן אי אפשר להמשיך`);
   await prisma.broadcastRecipient.updateMany({ where: { broadcastId: id, status: "QUEUED" }, data: { nextTryAt: null } });
   await prisma.broadcast.update({ where: { id }, data: { status: b.startedAt ? "SENDING" : "SCHEDULED", pausedWhy: null, ...(b.startedAt ? {} : { sendAt: new Date() }) } });
@@ -448,6 +451,7 @@ async function sendBatch(cfg: WaConfig, b: { id: string; name: string; fill: unk
 
 let busy = false;
 let lastPhoneCheck = 0;
+let lastGuard = 0;
 
 /** One round of the sender: starts what is due, then sends a batch of each running broadcast. */
 export async function tick(now = new Date()): Promise<void> {
@@ -459,6 +463,11 @@ export async function tick(now = new Date()): Promise<void> {
     if (Date.now() - lastPhoneCheck > 3600_000) {
       lastPhoneCheck = Date.now();
       await refreshPhone(cfg).catch(() => {});
+    }
+    // the number's guard: a drop in quality stops every broadcast
+    if (Date.now() - lastGuard > 60_000) {
+      lastGuard = Date.now();
+      await guardCheck(now).catch((e) => console.error("[whatsapp] guard failed", e));
     }
     await prisma.broadcast.updateMany({ where: { status: "SCHEDULED", sendAt: { lte: now } }, data: { status: "SENDING", startedAt: now } });
     // a send cut off in the middle (the server restarted): it may have gone out, so it is not sent again
@@ -474,6 +483,7 @@ export async function tick(now = new Date()): Promise<void> {
     for (const b of running) {
       if (room <= 0) break;
       room -= await sendBatch(cfg, b, room, now);
+      await brakeCheck(b.id, now).catch((e) => console.error("[whatsapp] brake failed", e));
       await prisma.broadcast.update({ where: { id: b.id }, data: { updatedAt: new Date() } }).catch(() => {});
     }
   } catch (e) {
