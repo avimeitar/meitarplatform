@@ -1531,3 +1531,31 @@ a.cev,a.mev{text-decoration:none}
 .panel:not(.sec):not(.flush):has(> .panel-head:first-child){padding-top:0}
 .panel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child{margin:0 -20px 14px;padding:11px 20px;background:#F2F5FA;border-bottom:1px solid #D9E0EA;border-radius:14px 14px 0 0;align-items:center}
 .panel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child h2{margin:0}
+/* the call queue: the client with what happened so far, and who's next beside it */
+.work{max-width:1000px}
+.work-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+.wcard{border-color:#D9E0EA}
+.wcard-head{margin:-22px -20px 16px;padding:12px 20px;background:#F2F5FA;border-bottom:1px solid #D9E0EA;border-radius:18px 18px 0 0}
+.wname{margin-top:0}
+.wfacts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:0;margin:14px 0 0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.wfacts > div{padding:8px 12px;border-inline-start:1px solid var(--line-soft);border-top:1px solid var(--line-soft);margin-top:-1px;margin-inline-start:-1px}
+.wfacts dt{font-size:12px;color:var(--ink-3)}
+.wfacts dd{margin:2px 0 0;font-weight:600;color:var(--ink)}
+.wfacts dd.att-n{color:var(--amber)}
+.wrecent{margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.wrecent h2{margin:0 0 8px;font-size:var(--fs-2);color:var(--navy)}
+.wrecent ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.wrecent li{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:10px;background:#F6F8FC}
+.wrecent li svg{width:16px;height:16px;flex:none;margin-top:3px;color:var(--ink-3)}
+.wrecent li.wr-wa svg{color:var(--wa)}
+.wrecent li.wr-miss svg{color:var(--red)}
+.wrecent li p{margin:0;font-size:var(--fs-2);color:var(--ink);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.wrecent li small{font-size:12px;color:var(--ink-3)}
+.wnext{position:sticky;top:12px}
+.wn-item{display:block;width:100%;text-align:start;padding:9px 10px;border:0;border-bottom:1px solid var(--line-soft);background:transparent;border-radius:8px}
+.wn-item:hover{background:#F4F7FD}
+.wn-item b{display:block;font-weight:600;color:var(--ink)}
+.wn-item small{font-size:12px;color:var(--navy)}
+.wn-item small.late{color:var(--red)}
+.wn-item small.meet{color:#4A2FAD}
+@media (max-width:900px){.work-grid{grid-template-columns:1fr}.wnext{position:static}}

@@ -12,7 +12,7 @@ const RECENT_DONE_MS = 15 * 60_000;
 
 export type AgendaItem = { id: string; leadId: string | null; leadName: string; projectName: string; startAt: string; place: string; status: string; sub: string | null; confirmed: boolean; hostName: string | null };
 export type TaskRow = { id: string; title: string; dueAt: string; done: boolean; state: TaskState; leadId: string | null; leadName: string | null; userName: string | null };
-export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; sub: string | null; conf: string | null; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number };
+export type QueueRow = { leadId: string; name: string; phone: string; phoneRaw: string; status: string; sub: string | null; conf: string | null; projectName: string; source: string; why: string; late: boolean; meetingId?: string; lastWa: string | null; attempts: number; createdAt?: string; recent?: { kind: string; text: string; at: string; by: string | null }[] };
 
 export function leadScope(u: CurrentUser): Prisma.LeadWhereInput {
   return can(u, "leads.view_all") ? {} : { ownerId: u.id };
@@ -56,7 +56,7 @@ export async function queueRows(userId: string): Promise<QueueRow[]> {
     where: { id: { in: q.map((x) => x.leadId) } },
     include: {
       project: { select: { name: true } },
-      activities: { where: { kind: "wa" }, orderBy: { createdAt: "desc" }, take: 1, select: { text: true } },
+      activities: { where: { kind: { in: ["wa", "call", "miss", "note", "meeting"] } }, orderBy: { createdAt: "desc" }, take: 4, select: { kind: true, text: true, createdAt: true, user: { select: { name: true } } } },
       meetings: { where: confirmedSoon(), orderBy: { startAt: "asc" }, take: 1, select: { startAt: true } },
     },
   });
@@ -65,7 +65,7 @@ export async function queueRows(userId: string): Promise<QueueRow[]> {
   for (const x of q) {
     const l = byId.get(x.leadId);
     if (!l) continue;
-    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, sub: l.subStatus, conf: l.meetings[0]?.startAt.toISOString() ?? null, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities[0]?.text ?? null, attempts: l.attempts });
+    rows.push({ leadId: l.id, name: l.name, phone: formatPhone(l.phone), phoneRaw: l.phone, status: l.status, sub: l.subStatus, conf: l.meetings[0]?.startAt.toISOString() ?? null, projectName: l.project?.name ?? "", source: l.source, why: x.why, late: x.late, meetingId: x.meetingId, lastWa: l.activities.find((a) => a.kind === "wa")?.text ?? null, attempts: l.attempts, createdAt: l.createdAt.toISOString(), recent: l.activities.map((a) => ({ kind: a.kind, text: a.text, at: a.createdAt.toISOString(), by: a.user?.name ?? null })) });
   }
   return rows;
 }
