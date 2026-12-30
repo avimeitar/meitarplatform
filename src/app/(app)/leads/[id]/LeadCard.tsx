@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { addNoteAction, updateNoteAction, addTaskAction, assignLeadAction, confirmMeetingAction, deleteLeadAction, logWhatsAppAction, setLeadStatusAction, updateLeadAction } from "@/app/actions/leads";
 import { confDay, CONF_LABEL } from "@/lib/crm/confirm";
 import { setConsentAction, setOptOutAction } from "@/app/actions/whatsapp";
@@ -72,6 +72,28 @@ function flowText(f: { step: number; of: number; nextAt: string | null }): strin
   return `נשלחו כל ${f.of} הודעות הוואטסאפ ללקוח שלא ענה.${when ? ` אם לא יהיה מענה עד ${when}, תיפתח משימה לסגור את הפנייה או להמשיך.` : ""}`;
 }
 
+/** The history's filters: everything, or one kind of thing. */
+type HistKey = "all" | "calls" | "notes" | "wa" | "status";
+const HIST: [HistKey, string][] = [
+  ["all", "הכל"],
+  ["calls", "שיחות"],
+  ["notes", "הערות ומשימות"],
+  ["wa", "וואטסאפ"],
+  ["status", "סטטוס ופגישות"],
+];
+const HIST_KINDS: Record<Exclude<HistKey, "all">, string[]> = { calls: ["call", "miss"], notes: ["note", "task"], wa: ["wa"], status: ["status", "meeting", "in", "system"] };
+// the history's days in Israel time, the same on the server and in the browser
+const TZ = "Asia/Jerusalem";
+const dayKey = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: TZ });
+const WD_FMT = new Intl.DateTimeFormat("he-IL", { timeZone: TZ, weekday: "long", day: "numeric", month: "numeric" });
+/** "היום", "אתמול", or the day and date, above each day of the history. */
+function dayHead(iso: string, now: string): string {
+  const k = dayKey(iso);
+  if (k === dayKey(now)) return "היום";
+  if (k === dayKey(new Date(Date.parse(now) - 86400_000).toISOString())) return "אתמול";
+  return WD_FMT.format(new Date(iso));
+}
+
 const EV_ICON: Record<string, IconName> = { in: "in", call: "phone", miss: "phone-x", wa: "wa", status: "flag", meeting: "cal", note: "note", task: "check", system: "zap" };
 
 export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCardData; projects: { id: string; name: string }[]; people: { id: string; name: string }[]; perms: { edit: boolean; assign: boolean; del: boolean; assignTasks: boolean }; meId: string }) {
@@ -87,6 +109,8 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
     .sort((a, b) => a.startAt.localeCompare(b.startAt));
   const confirmedSoon = soon.find((m) => m.confirmed);
   const [tab, setTab] = useState<Tab>("note");
+  const [hist, setHist] = useState<HistKey>("all");
+  const shown = hist === "all" ? lead.activities : lead.activities.filter((e) => HIST_KINDS[hist].includes(e.kind));
   const [confirmDelete, setConfirmDelete] = useState(false);
   // the next meeting, for the WhatsApp message with its details
   const next = lead.meetings.filter((m) => m.status === "set" && new Date(m.startAt).getTime() > Date.parse(lead.renderedAt)).sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
@@ -178,7 +202,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
   return (
     <section>
       <LeadNav leadId={lead.id} fallback={{ ids: lead.listIds, back: "/leads" }} />
-      <div className="lead-head">
+      <div className="lead-head panel">
         <span className={"av lg" + (lead.ownerName ? "" : " ghost")}>{initials(lead.name)}</span>
         <div className="who">
           <h1>{lead.name}</h1>
@@ -271,9 +295,21 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
 
       <div className="lead-grid">
         <div className="details-col">
-          <ScorePanel s={lead.score} />
-          <div className="panel">
-            <div className="panel-head" style={{ marginBottom: 4 }}>
+          <Details lead={lead} projects={projects} people={people} perms={perms} />
+          <div className="panel sec">
+            <div className="panel-head">
+              <h2 className="h-sm">משימות פתוחות{lead.tasks.length ? ` (${lead.tasks.length})` : ""}</h2>
+              {perms.edit && (
+                <button type="button" className="btn sm" onClick={() => openComposer("task")}>
+                  <Icon name="plus" />
+                  משימה
+                </button>
+              )}
+            </div>
+            <TaskList tasks={lead.tasks} showUser empty="אין משימות פתוחות." />
+          </div>
+          <div className="panel sec">
+            <div className="panel-head">
               <h2 className="h-sm">פגישות</h2>
               {perms.edit && (
                 <button type="button" className="btn sm" onClick={() => sheets.book(sl)}>
@@ -288,11 +324,7 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
               <p className="empty">עדיין אין פגישות. פגישה שתתואם תעביר את הלקוח ל״נקבעה פגישה״.</p>
             )}
           </div>
-          <Details lead={lead} projects={projects} people={people} perms={perms} />
-          <div className="panel">
-            <h2 className="h-sm">משימות פתוחות</h2>
-            <TaskList tasks={lead.tasks} showUser empty="אין משימות פתוחות." />
-          </div>
+          <ScorePanel s={lead.score} />
           {perms.del && (
             <div className="panel">
               {confirmDelete ? (
@@ -351,9 +383,31 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
               {tab === "task" && <TaskComposer leadId={lead.id} people={people} canAssign={perms.assignTasks} meId={meId} defaultUser={lead.ownerId ?? meId} onDone={() => toast("המשימה נוספה")} />}
             </div>
           )}
-          <ol className="timeline">
-            {lead.activities.map((e) => (
-              <li key={e.id} className={"ev " + (e.kind === "wa" ? "wa" : e.kind === "miss" ? "miss" : e.kind === "status" || e.kind === "meeting" ? e.kind : "")}>
+          <div className="panel sec history">
+            <div className="panel-head">
+              <h2 className="h-sm">היסטוריה</h2>
+              <div className="ev-filter" role="group" aria-label="מה להציג">
+                {HIST.map(([k, label]) => {
+                  const n = k === "all" ? lead.activities.length : lead.activities.filter((e) => HIST_KINDS[k].includes(e.kind)).length;
+                  return (
+                    <button key={k} type="button" className={hist === k ? "on" : ""} aria-pressed={hist === k} disabled={!n && k !== "all"} onClick={() => setHist(k)}>
+                      {label}
+                      {k !== "all" && n > 0 && <small>{n}</small>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {!shown.length && <p className="empty">אין כאן עדיין כלום.</p>}
+            <ol className="timeline">
+            {shown.map((e, i) => (
+              <Fragment key={e.id}>
+              {(i === 0 || dayKey(shown[i - 1].createdAt) !== dayKey(e.createdAt)) && (
+                <li className="ev-day" suppressHydrationWarning>
+                  {dayHead(e.createdAt, lead.renderedAt)}
+                </li>
+              )}
+              <li className={"ev " + (e.kind === "wa" ? "wa" : e.kind === "miss" ? "miss" : e.kind === "status" || e.kind === "meeting" ? e.kind : "")}>
                 <span className="ev-ic">
                   <Icon name={EV_ICON[e.kind] ?? "note"} />
                 </span>
@@ -384,8 +438,10 @@ export function LeadCard({ lead, projects, people, perms, meId }: { lead: LeadCa
                   {e.userName ? `, ${e.userName}` : ""}
                 </time>
               </li>
+              </Fragment>
             ))}
-          </ol>
+            </ol>
+          </div>
         </div>
       </div>
     </section>
@@ -526,7 +582,7 @@ function Details({ lead, projects, people, perms }: { lead: LeadCardData; projec
   const created = new Date(lead.createdAt);
   const [editing, setEditing] = useState(false);
   return (
-    <div className="panel">
+    <div className="panel sec">
       <div className="panel-head">
         <h2 className="h-sm">פרטי הלקוח</h2>
         {perms.edit && !editing && (
