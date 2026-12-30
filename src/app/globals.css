@@ -1559,3 +1559,11 @@ a.cev,a.mev{text-decoration:none}
 .wn-item small.late{color:var(--red)}
 .wn-item small.meet{color:#4A2FAD}
 @media (max-width:900px){.work-grid{grid-template-columns:1fr}.wnext{position:static}}
+/* the manager's day in numbers, and the funnel boxes with their title bar aligned */
+.today-kpis{margin-bottom:12px}
+.today-kpis .kpi{text-decoration:none;color:inherit}
+a.kpi:hover{background:#F4F7FD}
+.kpi small{display:block;margin-top:2px;font-size:12px;color:var(--ink-3)}
+.kpi small.bad{color:var(--red);font-weight:600}
+.panel.funnel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child{margin-inline:-14px;padding-inline:20px}
+@media (max-width:900px){.panel.funnel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child{margin-inline:-6px;padding-inline:12px}}
