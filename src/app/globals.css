@@ -1567,3 +1567,97 @@ a.kpi:hover{background:#F4F7FD}
 .kpi small.bad{color:var(--red);font-weight:600}
 .panel.funnel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child{margin-inline:-14px;padding-inline:20px}
 @media (max-width:900px){.panel.funnel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child{margin-inline:-6px;padding-inline:12px}}
+
+/* ── personal colors: "ורוד נסיכות", only for the person who chose it ── */
+:root[data-theme=pink],.theme-pink{
+  --navy:#8E2463;--blue:#D63384;--blue-ink:#B02270;--blue-50:#FDEEF6;--blue-100:#F9D6E8;
+  --ink:#2E1A2B;--ink-2:#5E4559;--ink-3:#6E5468;--line:#F0DCE7;--line-soft:#F7EAF1;--field-line:#B08AA0;
+  --paper:#FFF5FA;--c1:#D63384;
+}
+:root[data-theme=pink] body,.theme-pink{background:var(--paper)}
+:is(:root[data-theme=pink],.theme-pink) .side{background:linear-gradient(180deg,#9C2A6E 0%,#7A1E56 100%)}
+:is(:root[data-theme=pink],.theme-pink) .brand img{filter:drop-shadow(0 0 6px rgba(255,255,255,.25))}
+:is(:root[data-theme=pink],.theme-pink) .brand{position:relative}
+:is(:root[data-theme=pink],.theme-pink) .brand::after{content:"👑";position:absolute;top:-10px;inset-inline-end:2px;font-size:20px;transform:rotate(-18deg)}
+:where(:root[data-theme=pink],.theme-pink) .side{color:#FBE3F0}
+:where(:root[data-theme=pink],.theme-pink) .nav-group{color:#C98AAE}
+:where(:root[data-theme=pink],.theme-pink) .nav a{color:#FBE3F0}
+:where(:root[data-theme=pink],.theme-pink) .side-note{color:#C98AAE}
+:where(:root[data-theme=pink],.theme-pink) .me small{color:#C98AAE}
+:where(:root[data-theme=pink],.theme-pink) .me svg{color:#C98AAE}
+:where(:root[data-theme=pink],.theme-pink) .me-pop button:hover{background:#FCEAF3}
+:where(:root[data-theme=pink],.theme-pink) .chip{background:#F8E8F0}
+:where(:root[data-theme=pink],.theme-pink) .av.ghost{background:#F6E6EE}
+:where(:root[data-theme=pink],.theme-pink) .seg{background:#F6E3EC}
+:where(:root[data-theme=pink],.theme-pink) .pk:hover{background:#FFF5F9}
+:where(:root[data-theme=pink],.theme-pink) .s-new{background:#FDE6F1}
+:where(:root[data-theme=pink],.theme-pink) .s-lost,:where(:root[data-theme=pink],.theme-pink) .s-draft{background:#F6E6EE;color:#5E4559}
+:where(:root[data-theme=pink],.theme-pink) .m-set{background:#FDE6F1}
+:where(:root[data-theme=pink],.theme-pink) .m-cancel{background:#F6E6EE;color:#5E4559}
+:where(:root[data-theme=pink],.theme-pink) .mseg{background:#FFF5F9}
+:where(:root[data-theme=pink],.theme-pink) .reasons button{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .ach-tile{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .mini tbody tr.clickable:hover{background:#FFF7FA}
+:where(:root[data-theme=pink],.theme-pink) .leads th,:where(:root[data-theme=pink],.theme-pink) .mtable th{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .leads tbody tr:hover{background:#FFF7FA}
+:where(:root[data-theme=pink],.theme-pink) .mtable tr.grp td{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .tpl{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .ev .note{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .tag{background:#F8E8F0}
+:where(:root[data-theme=pink],.theme-pink) .lp-top{border-bottom:1px solid #F8E8F0}
+:where(:root[data-theme=pink],.theme-pink) .lp-consent{color:#F0C6DC}
+:where(:root[data-theme=pink],.theme-pink) .data th{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .steps li::before{background:#F6E3EC}
+:where(:root[data-theme=pink],.theme-pink) .wlast{background:#FFF1F7}
+:where(:root[data-theme=pink],.theme-pink) .bigbtn.light{background:#FBE4EF}
+:where(:root[data-theme=pink],.theme-pink) .opt:hover{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .soon{background:#FBE4EF}
+:where(:root[data-theme=pink],.theme-pink) .hero-work p{color:#F0C6DC}
+:where(:root[data-theme=pink],.theme-pink) .today-stats{color:#F0C6DC}
+:where(:root[data-theme=pink],.theme-pink) .me-pop a:hover{background:#FCEAF3}
+:where(:root[data-theme=pink],.theme-pink) .link-box{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .data tr.grp td{background:#FFF1F7}
+:where(:root[data-theme=pink],.theme-pink) .cal-h.today{background:#FFF0F7}
+:where(:root[data-theme=pink],.theme-pink) .cal-col{background-image:repeating-linear-gradient(to bottom,var(--line-soft) 0,var(--line-soft) 1px,transparent 1px,transparent var(--hour)),repeating-linear-gradient(to bottom,transparent 0,transparent calc(var(--hour) / 2),#FDF2F7 calc(var(--hour) / 2),#FDF2F7 calc(var(--hour) / 2 + 1px),transparent calc(var(--hour) / 2 + 1px),transparent var(--hour))}
+:where(:root[data-theme=pink],.theme-pink) .cev.m-set{background:#FDE6F1}
+:where(:root[data-theme=pink],.theme-pink) .cev.m-cancel{background:#F9EEF3;border-color:#A98A9C}
+:where(:root[data-theme=pink],.theme-pink) .mcell.out{background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .mcell.sat{background:#FFF7FA}
+:where(:root[data-theme=pink],.theme-pink) .mcell.today{background:#FFF0F7}
+:where(:root[data-theme=pink],.theme-pink) .mev.m-set{background:#FDE6F1}
+:where(:root[data-theme=pink],.theme-pink) .mev.m-cancel{background:#F9EEF3;border-color:#A98A9C}
+:where(:root[data-theme=pink],.theme-pink) .mstates button:hover:not(.on):not(:disabled){background:#FCEAF3}
+:where(:root[data-theme=pink],.theme-pink) .cal-legend i{background:var(--pc-bd,#A98A9C)}
+:where(:root[data-theme=pink],.theme-pink) .ts-open{background:#FBE4EF}
+:where(:root[data-theme=pink],.theme-pink) .ts-cancel{background:#F6E6EE;color:#5E4559}
+:where(:root[data-theme=pink],.theme-pink) .lead-pick-list button:hover,:where(:root[data-theme=pink],.theme-pink) .lead-pick-list button:focus-visible{background:#FCEAF3}
+:where(:root[data-theme=pink],.theme-pink) .peek-note{background:#FFF5FA}
+:where(:root[data-theme=pink],.theme-pink) .ar-sum{background:#FFF5FA}
+:where(:root[data-theme=pink],.theme-pink) .vitem:hover{background:#FFF5FA}
+:where(:root[data-theme=pink],.theme-pink) .wd-line{background:#F7E8F0}
+:where(:root[data-theme=pink],.theme-pink) .sc-meter{background:#F7E8F0}
+:where(:root[data-theme=pink],.theme-pink) .colpick-row:hover{background:#FFF5FA}
+:where(:root[data-theme=pink],.theme-pink) .auto-body{background:#FFF1F7}
+:where(:root[data-theme=pink],.theme-pink) .edit-contact{background:var(--surface-2,#FFF7FA)}
+:where(:root[data-theme=pink],.theme-pink) .panel{border-color:#EFD3E2}
+:where(:root[data-theme=pink],.theme-pink) .panel.sec > .panel-head,:where(:root[data-theme=pink],.theme-pink) .panel.sec > h2.h-sm{background:#FCEAF3;border-bottom:1px solid #EFD3E2}
+:where(:root[data-theme=pink],.theme-pink) .leads th,:where(:root[data-theme=pink],.theme-pink) .mtable th,:where(:root[data-theme=pink],.theme-pink) .data th{background:#FBE4EF;border-bottom:1px solid #EBCFDD}
+:where(:root[data-theme=pink],.theme-pink) .leads td + td,:where(:root[data-theme=pink],.theme-pink) .leads th + th,:where(:root[data-theme=pink],.theme-pink) .mtable td + td,:where(:root[data-theme=pink],.theme-pink) .mtable th + th{border-inline-start:1px solid #F7E8F0}
+:where(:root[data-theme=pink],.theme-pink) .leads tbody tr:nth-child(even),:where(:root[data-theme=pink],.theme-pink) .mtable tbody tr:nth-child(even),:where(:root[data-theme=pink],.theme-pink) .data tbody tr:nth-child(even):not(.grp){background:#FFF8FB}
+:where(:root[data-theme=pink],.theme-pink) .leads tbody tr:hover,:where(:root[data-theme=pink],.theme-pink) .mtable tbody tr:hover{background:#FCE1EE}
+:where(:root[data-theme=pink],.theme-pink) .table-wrap{border:1px solid #EFD3E2}
+:where(:root[data-theme=pink],.theme-pink) .vpanel{border-color:#EFD3E2}
+:where(:root[data-theme=pink],.theme-pink) .vsec h3{background:#FCEAF3;border-block:1px solid #F2DDE8}
+:where(:root[data-theme=pink],.theme-pink) .tlist li:hover{background:#FDEEF5}
+:where(:root[data-theme=pink],.theme-pink) .panel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child{background:#FCEAF3;border-bottom:1px solid #EFD3E2}
+:where(:root[data-theme=pink],.theme-pink) .wcard{border-color:#EFD3E2}
+:where(:root[data-theme=pink],.theme-pink) .wcard-head{background:#FCEAF3;border-bottom:1px solid #EFD3E2}
+:where(:root[data-theme=pink],.theme-pink) .wrecent li{background:#FFF1F7}
+:where(:root[data-theme=pink],.theme-pink) .wn-item:hover{background:#FDEEF5}
+:where(:root[data-theme=pink],.theme-pink) a.kpi:hover{background:#FDEEF5}
+
+/* the color picker in "my account" */
+.theme-pick{display:flex;flex-wrap:wrap;gap:10px}
+.theme-pick button{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:8px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}
+.theme-pick button.on{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue-100);font-weight:600}
+.theme-pick .sw{width:26px;height:26px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}

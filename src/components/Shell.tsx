@@ -70,10 +70,19 @@ function initials(name: string) {
   return (p[0]?.[0] ?? "") + (p[1]?.[0] ?? "");
 }
 
-function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, views, children }: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; leadOwner: string | null; lists: ClientLists; views: SavedViewLink[]; children: ReactNode }) {
+function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, views, theme, children }: { theme?: string; user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; leadOwner: string | null; lists: ClientLists; views: SavedViewLink[]; children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const drawer = useDrawer();
+  // the person's own colors, also for the drawers and sheets outside this box
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme && theme !== "default") root.dataset.theme = theme;
+    else delete root.dataset.theme;
+    return () => {
+      delete root.dataset.theme;
+    };
+  }, [theme]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [meOpen, setMeOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -110,7 +119,7 @@ function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, v
 
   return (
     <NewLeadCtx.Provider value={openNewLead}>
-    <div className="app">
+    <div className={"app" + (theme && theme !== "default" ? " theme-" + theme : "")}>
       <aside id="side-menu" className={"side" + (menuOpen ? " open" : "")} aria-label="תפריט">
         <button type="button" className="ib side-close" aria-label="סגירת התפריט" onClick={() => setMenuOpen(false)}>
           <Icon name="x" />
@@ -250,7 +259,7 @@ function CurrentViewLinks({ views }: { views: SavedViewLink[] }) {
   return <ViewLinks views={views} current={pathname === "/leads" ? sv : null} />;
 }
 
-export function Shell(props: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; meetingHost: string | null; leadOwner: string | null; lists: ClientLists; appUrl: string; views: SavedViewLink[]; children: ReactNode }) {
+export function Shell(props: { user: ShellUser; counts: NavCounts; projects: ProjectOption[]; people: PersonOption[]; shift: ShiftInfo; meetingHost: string | null; leadOwner: string | null; lists: ClientLists; appUrl: string; views: SavedViewLink[]; theme?: string; children: ReactNode }) {
   // above the overlays, so sheets opened in the drawer can read it too
   return (
     <ShellDataProvider value={{ meId: props.user.id, meName: props.user.firstName, appUrl: props.appUrl, people: props.people, meetingHost: props.meetingHost, lists: props.lists }}>
