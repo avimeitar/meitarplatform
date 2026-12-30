@@ -1443,6 +1443,36 @@ d("tax refunds: costs from the ad account on Facebook", () => {
     expect((await tax.taxReport("2026-12", now)).lines.find((l) => l.campaign === "שכירים")?.cost).toBe(1500);
   });
 
+  it("tax refunds and betterment tax: each campaign has a kind, and the costs split by it", async () => {
+    const tax = await import("@/lib/tax");
+    const tt = await import("@/lib/taxTypes");
+    const m = "2025-03";
+    await prisma.taxCost.deleteMany({ where: { month: m } });
+    await prisma.setting.deleteMany({ where: { key: "tax.campaignTypes" } });
+    await prisma.taxCost.createMany({ data: [{ campaign: "שכירים מרץ", month: m, amount: 1000 }, { campaign: "מס שבח מרץ", month: m, amount: 600 }, { campaign: "דירה שנמכרה", month: m, amount: 400 }] });
+    await prisma.taxLead.createMany({
+      data: [
+        { name: "א", phone: "+972521000101", campaign: "שכירים מרץ", createdAt: new Date("2025-03-05T10:00:00Z") },
+        { name: "ב", phone: "+972521000102", campaign: "שכירים מרץ", createdAt: new Date("2025-03-06T10:00:00Z") },
+        { name: "ג", phone: "+972521000103", campaign: "מס שבח מרץ", createdAt: new Date("2025-03-07T10:00:00Z"), status: "refunded", fee: 900 },
+        { name: "ד", phone: "+972521000104", campaign: "דירה שנמכרה", createdAt: new Date("2025-03-08T10:00:00Z") },
+      ],
+    });
+    // the name gives the guess
+    let r = await tax.taxReport(m, new Date("2025-03-31T12:00:00Z"));
+    expect([r.byType.refund.cost, r.byType.refund.leads, r.byType.gain.cost, r.byType.gain.leads]).toEqual([1400, 3, 600, 1]);
+    // a campaign without the word is set by hand
+    await tt.setCampaignType("דירה שנמכרה", "gain");
+    r = await tax.taxReport(m, new Date("2025-03-31T12:00:00Z"));
+    expect([r.byType.refund.cost, r.byType.refund.cpl, r.byType.gain.cost, r.byType.gain.cpl, r.byType.gain.fees]).toEqual([1000, 500, 1000, 500, 900]);
+    expect(r.total.cost).toBe(2000);
+    const h = await tax.taxHistory(new Date("2025-03-31T12:00:00Z"));
+    expect(h.byType.gain.cost).toBeGreaterThanOrEqual(1000);
+    // back to the guess: nothing kept
+    await tt.setCampaignType("דירה שנמכרה", "refund");
+    expect(await tt.taxTypeMap()).toEqual({});
+  });
+
   it("costs sent from outside (the daily pull through Claude) need the key, replace their months and leave typed ones", async () => {
     const tax = await import("@/lib/tax");
     const { POST } = await import("@/app/api/tax/costs/route");

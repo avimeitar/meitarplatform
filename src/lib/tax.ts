@@ -10,6 +10,7 @@ import { openToken, sealToken } from "./meta";
 import { isManagement, type CurrentUser } from "./session";
 
 export * from "./taxStatus";
+import { TAX_TYPE_KEYS, TAX_TYPES, taxTypeMap, typeOf, type TaxType } from "./taxTypes";
 import { isTaxStatus, NO_CAMPAIGN, TAX_OPEN, TAX_ORDER, type TaxStatus } from "./taxStatus";
 
 // ---------------------------------------------------------------- who sees it
@@ -150,11 +151,13 @@ export async function takeTaxLead(body: Body, opts: { at?: Date; by?: string } =
 
 // ---------------------------------------------------------------- the numbers
 
-export type CampaignLine = { campaign: string; leads: number; cost: number | null; cpl: number | null; working: number; refunded: number; fees: number; lost: number };
+export type CampaignLine = { campaign: string; type?: TaxType; leads: number; cost: number | null; cpl: number | null; working: number; refunded: number; fees: number; lost: number };
 export type TaxReport = {
   month: string;
   lines: CampaignLine[];
   total: CampaignLine;
+  /** the month for each kind: tax refunds, betterment tax */
+  byType: Record<TaxType, CampaignLine>;
   byStatus: Record<TaxStatus, number>;
   days: { day: string; leads: number }[];
   today: number;
@@ -162,13 +165,22 @@ export type TaxReport = {
   due: number;
 };
 
+/** The sums of some campaigns' lines. */
+export function sumLines(campaign: string, lines: CampaignLine[]): CampaignLine {
+  const sum = (k: "leads" | "working" | "refunded" | "fees" | "lost") => lines.reduce((n, x) => n + x[k], 0);
+  const cost = lines.some((x) => x.cost != null) ? lines.reduce((n, x) => n + (x.cost ?? 0), 0) : null;
+  const leads = sum("leads");
+  return { campaign, leads, cost, cpl: cost && leads ? Math.round(cost / leads) : null, working: sum("working"), refunded: sum("refunded"), fees: sum("fees"), lost: sum("lost") };
+}
+
 export async function taxReport(month = monthOf(new Date()), now = new Date()): Promise<TaxReport> {
   const [from, to] = monthRange(month);
-  const [leads, costs, open, due] = await Promise.all([
+  const [leads, costs, open, due, types] = await Promise.all([
     prisma.taxLead.findMany({ where: { createdAt: { gte: from, lt: to } }, select: { campaign: true, status: true, fee: true, createdAt: true } }),
     prisma.taxCost.findMany({ where: { month } }),
     prisma.taxLead.groupBy({ by: ["status"], _count: true }),
     prisma.taxLead.count({ where: { status: { in: TAX_OPEN }, nextAt: { lte: now } } }),
+    taxTypeMap(),
   ]);
   const map = new Map<string, CampaignLine>();
   const line = (c: string) => map.get(c) ?? map.set(c, { campaign: c, leads: 0, cost: null, cpl: null, working: 0, refunded: 0, fees: 0, lost: 0 }).get(c)!;
@@ -182,10 +194,9 @@ export async function taxReport(month = monthOf(new Date()), now = new Date()): 
     else x.working++;
   }
   for (const c of costs) line(c.campaign).cost = c.amount;
-  const lines = [...map.values()].map((x) => ({ ...x, cpl: x.cost && x.leads ? Math.round(x.cost / x.leads) : null })).sort((a, z) => z.leads - a.leads || (z.cost ?? 0) - (a.cost ?? 0));
-  const sum = (k: "leads" | "working" | "refunded" | "fees" | "lost") => lines.reduce((n, x) => n + x[k], 0);
-  const cost = lines.some((x) => x.cost != null) ? lines.reduce((n, x) => n + (x.cost ?? 0), 0) : null;
-  const total = { campaign: "סה״כ", leads: sum("leads"), cost, cpl: cost && sum("leads") ? Math.round(cost / sum("leads")) : null, working: sum("working"), refunded: sum("refunded"), fees: sum("fees"), lost: sum("lost") };
+  const lines = [...map.values()].map((x) => ({ ...x, type: typeOf(types, x.campaign), cpl: x.cost && x.leads ? Math.round(x.cost / x.leads) : null })).sort((a, z) => z.leads - a.leads || (z.cost ?? 0) - (a.cost ?? 0));
+  const total = sumLines("סה״כ", lines);
+  const byType = Object.fromEntries(TAX_TYPE_KEYS.map((k) => [k, { ...sumLines(TAX_TYPES[k], lines.filter((x) => x.type === k)), type: k }])) as Record<TaxType, CampaignLine>;
   const byStatus = Object.fromEntries(TAX_ORDER.map((s) => [s, 0])) as Record<TaxStatus, number>;
   for (const g of open) if (isTaxStatus(g.status)) byStatus[g.status] = g._count;
   // leads a day this month
@@ -206,7 +217,7 @@ export async function taxReport(month = monthOf(new Date()), now = new Date()): 
     prisma.taxLead.count({ where: { createdAt: { gte: sod } } }),
     prisma.taxLead.count({ where: { createdAt: { gte: new Date(sod.getTime() - 6 * 86_400_000) } } }),
   ]);
-  return { month, lines, total, byStatus, days, today, week, due };
+  return { month, lines, total, byType, byStatus, days, today, week, due };
 }
 
 export async function setTaxCost(campaign: string, month: string, amount: number | null) {
@@ -219,11 +230,28 @@ export async function setTaxCost(campaign: string, month: string, amount: number
 export type TaxMonth = { month: string; leads: number; cost: number | null; cpl: number | null; refunded: number; fees: number };
 
 /** Every month from the first lead or cost to this one (newest first), and the sums since the start. */
-export async function taxHistory(now = new Date()): Promise<{ months: TaxMonth[]; total: TaxMonth & { since: string | null } }> {
-  const [leads, costs] = await Promise.all([
-    prisma.taxLead.findMany({ select: { createdAt: true, status: true, fee: true } }),
+export async function taxHistory(now = new Date()): Promise<{ months: TaxMonth[]; total: TaxMonth & { since: string | null }; byType: Record<TaxType, TaxMonth> }> {
+  const [leads, costs, all, types] = await Promise.all([
+    prisma.taxLead.findMany({ select: { createdAt: true, status: true, fee: true, campaign: true } }),
     prisma.taxCost.groupBy({ by: ["month"], _sum: { amount: true } }),
+    prisma.taxCost.findMany({ select: { campaign: true, amount: true } }),
+    taxTypeMap(),
   ]);
+  // since the start, for each kind
+  const byType = Object.fromEntries(TAX_TYPE_KEYS.map((k) => [k, { month: "", leads: 0, cost: null, cpl: null, refunded: 0, fees: 0 } as TaxMonth])) as Record<TaxType, TaxMonth>;
+  for (const l of leads) {
+    const x = byType[typeOf(types, l.campaign || NO_CAMPAIGN)];
+    x.leads++;
+    if (l.status === "refunded") {
+      x.refunded++;
+      x.fees += l.fee ?? 0;
+    }
+  }
+  for (const c of all) {
+    const x = byType[typeOf(types, c.campaign)];
+    x.cost = (x.cost ?? 0) + c.amount;
+  }
+  for (const x of Object.values(byType)) x.cpl = x.cost && x.leads ? Math.round(x.cost / x.leads) : null;
   const map = new Map<string, TaxMonth>();
   const at = (m: string) => map.get(m) ?? map.set(m, { month: m, leads: 0, cost: null, cpl: null, refunded: 0, fees: 0 }).get(m)!;
   for (const l of leads) {
@@ -243,5 +271,5 @@ export async function taxHistory(now = new Date()): Promise<{ months: TaxMonth[]
   const sum = (k: "leads" | "refunded" | "fees") => months.reduce((n, x) => n + x[k], 0);
   const cost = months.some((x) => x.cost != null) ? months.reduce((n, x) => n + (x.cost ?? 0), 0) : null;
   const n = sum("leads");
-  return { months, total: { month: "", since: first, leads: n, cost, cpl: cost && n ? Math.round(cost / n) : null, refunded: sum("refunded"), fees: sum("fees") } };
+  return { byType, months, total: { month: "", since: first, leads: n, cost, cpl: cost && n ? Math.round(cost / n) : null, refunded: sum("refunded"), fees: sum("fees") } };
 }
