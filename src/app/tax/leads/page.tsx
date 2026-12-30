@@ -3,7 +3,8 @@ import { syncTaxSheetsIfStale } from "@/lib/taxSheets";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
-import { isTaxStatus, NO_CAMPAIGN, TAX_OPEN, TAX_ORDER, TAX_STATUS, type TaxStatus } from "@/lib/tax";
+import { isTaxStatus, NO_CAMPAIGN, scopeWhere, TAX_OPEN, TAX_ORDER, TAX_STATUS, TAX_TOPICS, type TaxStatus } from "@/lib/tax";
+import { taxScope } from "../scope";
 import { int } from "../money";
 import { NewTaxLead } from "./NewTaxLead";
 
@@ -21,8 +22,11 @@ export default async function TaxLeads({ searchParams }: { searchParams: Promise
   const q = (sp.q ?? "").trim();
   const page = Math.max(1, Number(sp.p) || 1);
   const digits = q.replace(/\D/g, "");
+  const scope = await taxScope();
+  const sw = scopeWhere(scope);
   const where: Prisma.TaxLeadWhereInput = {
     AND: [
+      sw,
       s === "due" ? { status: { in: TAX_OPEN }, nextAt: { lte: now } } : s === "open" ? { status: { in: TAX_OPEN } } : s ? { status: s } : {},
       sp.c ? (sp.c === NO_CAMPAIGN ? { campaign: null } : { campaign: sp.c }) : {},
       q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits.replace(/^0/, "") } }] : []), { email: { contains: q, mode: "insensitive" } }] } : {},
@@ -31,9 +35,9 @@ export default async function TaxLeads({ searchParams }: { searchParams: Promise
   const [rows, count, byStatus, campaigns, due] = await Promise.all([
     prisma.taxLead.findMany({ where, orderBy: s === "due" ? { nextAt: "asc" } : { createdAt: "desc" }, take: PAGE, skip: (page - 1) * PAGE, include: { _count: { select: { notes: true } } } }),
     prisma.taxLead.count({ where }),
-    prisma.taxLead.groupBy({ by: ["status"], _count: true }),
-    prisma.taxLead.groupBy({ by: ["campaign"], _count: true, orderBy: { _count: { campaign: "desc" } } }),
-    prisma.taxLead.count({ where: { status: { in: TAX_OPEN }, nextAt: { lte: now } } }),
+    prisma.taxLead.groupBy({ by: ["status"], where: sw, _count: true }),
+    prisma.taxLead.groupBy({ by: ["campaign"], where: sw, _count: true, orderBy: { _count: { campaign: "desc" } } }),
+    prisma.taxLead.count({ where: { ...sw, status: { in: TAX_OPEN }, nextAt: { lte: now } } }),
   ]);
   const n = (st: TaxStatus) => byStatus.find((g) => g.status === st)?._count ?? 0;
   const all = byStatus.reduce((a, g) => a + g._count, 0);
@@ -45,11 +49,11 @@ export default async function TaxLeads({ searchParams }: { searchParams: Promise
     <>
       <div className="tx-head">
         <div>
-          <h1>לידים</h1>
+          <h1>לידים{scope !== "all" && <span className="tx-topic">{TAX_TOPICS[scope]}</span>}</h1>
           <p>{int(count)} לידים במסך הזה</p>
         </div>
         <div className="tx-acts">
-          <NewTaxLead />
+          <NewTaxLead topic={scope === "all" ? "refund" : scope} />
         </div>
       </div>
       <div className="tx-filters">
@@ -114,6 +118,7 @@ export default async function TaxLeads({ searchParams }: { searchParams: Promise
                           {l.name}
                         </Link>
                         {l._count.notes > 0 && <span className="tx-muted"> · {l._count.notes}</span>}
+                        {scope === "all" && l.topic === "shevach" && <span className="tx-topic">{TAX_TOPICS.shevach}</span>}
                       </td>
                       <td className="n" dir="ltr">
                         <a href={`tel:${l.phone}`}>{formatPhone(l.phone)}</a>

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { isMonth, monthOf, shiftMonth } from "@/lib/crm/campaigns";
 import { prisma } from "@/lib/db";
-import { TAX_OPEN, TAX_ORDER, TAX_STATUS, taxHistory, taxKey, taxReport } from "@/lib/tax";
+import { scopeWhere, TAX_OPEN, TAX_ORDER, TAX_STATUS, TAX_TOPICS, taxHistory, taxKey, taxReport } from "@/lib/tax";
+import { taxScope } from "./scope";
 import { syncTaxMetaIfStale } from "@/lib/taxMeta";
 import { syncTaxSheetsIfStale } from "@/lib/taxSheets";
 import { ils, int, monthName } from "./money";
@@ -13,11 +14,12 @@ export default async function TaxDashboard({ searchParams }: { searchParams: Pro
   const now = new Date();
   const month = sp.m && isMonth(sp.m) ? sp.m : monthOf(now);
   await Promise.all([syncTaxMetaIfStale(now), syncTaxSheetsIfStale(now)]);
+  const scope = await taxScope();
   const [r, key, latest, h] = await Promise.all([
-    taxReport(month, now),
+    taxReport(month, now, scope),
     taxKey(),
-    prisma.taxLead.findMany({ orderBy: { createdAt: "desc" }, take: 8, select: { id: true, name: true, campaign: true, status: true, createdAt: true } }),
-    taxHistory(now),
+    prisma.taxLead.findMany({ where: scopeWhere(scope), orderBy: { createdAt: "desc" }, take: 8, select: { id: true, name: true, campaign: true, status: true, createdAt: true } }),
+    taxHistory(now, scope),
   ]);
   const ht = h.total;
   const hroi = ht.cost && ht.fees ? Math.round(((ht.fees - ht.cost) / ht.cost) * 100) : null;
@@ -30,7 +32,7 @@ export default async function TaxDashboard({ searchParams }: { searchParams: Pro
     <>
       <div className="tx-head">
         <div>
-          <h1>לוח בקרה</h1>
+          <h1>לוח בקרה{scope !== "all" && <span className="tx-topic">{TAX_TOPICS[scope]}</span>}</h1>
           <p>
             {monthName(month)} · {int(t.leads)} לידים · {open} בטיפול עכשיו
           </p>

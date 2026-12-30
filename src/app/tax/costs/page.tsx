@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { isMonth, monthOf, monthRange, shiftMonth } from "@/lib/crm/campaigns";
 import { prisma } from "@/lib/db";
-import { NO_CAMPAIGN } from "@/lib/tax";
+import { campaignTopics, inScope, NO_CAMPAIGN, scopeWhere, TAX_TOPICS } from "@/lib/tax";
+import { taxScope } from "../scope";
 import { syncTaxMetaIfStale, taxMetaState } from "@/lib/taxMeta";
 import { SyncButton } from "./SyncButton";
 import { monthName } from "../money";
@@ -14,11 +15,14 @@ export default async function TaxCosts({ searchParams }: { searchParams: Promise
   const month = sp.m && isMonth(sp.m) ? sp.m : monthOf(new Date());
   const [from, to] = monthRange(month);
   await syncTaxMetaIfStale();
-  const [costs, leads, meta] = await Promise.all([
+  const scope = await taxScope();
+  const [allCosts, leads, meta, kinds] = await Promise.all([
     prisma.taxCost.findMany({ where: { month } }),
-    prisma.taxLead.groupBy({ by: ["campaign"], where: { createdAt: { gte: from, lt: to } }, _count: true }),
+    prisma.taxLead.groupBy({ by: ["campaign"], where: { ...scopeWhere(scope), createdAt: { gte: from, lt: to } }, _count: true }),
     taxMetaState(),
+    campaignTopics(),
   ]);
+  const costs = allCosts.filter((c) => inScope(kinds, c.campaign, scope));
   const names = new Set<string>([...leads.map((l) => l.campaign || NO_CAMPAIGN), ...costs.map((c) => c.campaign)]);
   const rows = [...names]
     .map((name) => ({ name, leads: leads.find((l) => (l.campaign || NO_CAMPAIGN) === name)?._count ?? 0, cost: costs.find((c) => c.campaign === name)?.amount ?? null, meta: costs.find((c) => c.campaign === name)?.source === "meta" }))
@@ -27,7 +31,7 @@ export default async function TaxCosts({ searchParams }: { searchParams: Promise
     <>
       <div className="tx-head">
         <div>
-          <h1>עלויות</h1>
+          <h1>עלויות{scope !== "all" && <span className="tx-topic">{TAX_TOPICS[scope]}</span>}</h1>
           <p>
             כמה עלה כל קמפיין ב{monthName(month)}.{" "}
             {meta.connected ? (

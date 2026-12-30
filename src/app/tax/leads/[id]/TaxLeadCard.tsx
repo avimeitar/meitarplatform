@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { addTaxNoteAction, deleteTaxLeadAction, setTaxStatusAction, updateTaxLeadAction } from "@/app/actions/tax";
 import { useRunner } from "@/components/ui/useRunner";
-import { TAX_LOST_REASONS, TAX_ORDER, TAX_STATUS } from "@/lib/taxStatus";
+import { TAX_LOST_REASONS, TAX_ORDER, TAX_STATUS, TAX_TOPICS, type TaxTopic } from "@/lib/taxStatus";
 
 type Lead = {
   id: string;
@@ -13,6 +13,7 @@ type Lead = {
   email: string;
   status: string;
   campaign: string;
+  topic: string;
   refund: number | null;
   fee: number | null;
   nextAt: string | null;
@@ -203,6 +204,16 @@ export function TaxLeadCard({ lead }: { lead: Lead }) {
         <div className="tx-card">
           <h2>מהמודעה</h2>
           <dl className="tx-kv">
+            <dt>סוג</dt>
+            <dd>
+              <select aria-label="סוג" value={lead.topic} disabled={busy} onChange={(e) => runner(updateTaxLeadAction(lead.id, { topic: e.target.value }))}>
+                {(Object.keys(TAX_TOPICS) as TaxTopic[]).map((k) => (
+                  <option key={k} value={k}>
+                    {TAX_TOPICS[k]}
+                  </option>
+                ))}
+              </select>
+            </dd>
             <dt>קמפיין</dt>
             <dd>{lead.campaign || "—"}</dd>
             {lead.ad && (

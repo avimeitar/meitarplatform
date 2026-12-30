@@ -16,3 +16,16 @@ export const TAX_OPEN: TaxStatus[] = ["new", "noans", "working", "docs", "filed"
 export const TAX_LOST_REASONS = ["לא זכאי", "לא עונה", "כבר הגיש", "לא מעוניין", "מספר שגוי", "אחר"];
 export const NO_CAMPAIGN = "ללא קמפיין";
 
+
+/** The two campaigns the tax refunds run: income tax refunds, and capital gains tax (מס שבח) on a property sale. */
+export const TAX_TOPICS = { refund: "החזרי מס", shevach: "מס שבח" } as const;
+export type TaxTopic = keyof typeof TAX_TOPICS;
+export const isTaxTopic = (s: unknown): s is TaxTopic => s === "refund" || s === "shevach";
+/** What the screens show: one of them, or both. */
+export type TaxScope = TaxTopic | "all";
+export const TAX_SCOPE_COOKIE = "tax.scope";
+
+/** A lead is about capital gains tax when anything that came with it says so (the sheet's column, the campaign, the form). */
+export function topicOf(values: unknown[]): TaxTopic {
+  return values.some((v) => typeof v === "string" && v.includes("שבח")) ? "shevach" : "refund";
+}

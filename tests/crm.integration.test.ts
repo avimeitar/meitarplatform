@@ -1143,6 +1143,35 @@ d("tax refunds on a real database", () => {
     expect(r.byStatus.refunded).toBe(1);
   });
 
+  it("capital gains tax leads stand apart: by what came with them, in the numbers, the costs and by hand", async () => {
+    const tax = await import("@/lib/tax");
+    const month = (await import("@/lib/crm/campaigns")).monthOf(new Date());
+    const a = await tax.takeTaxLead({ full_name: "משה שבח", phone_number: "+972521110031", campaign_name: "מכירת דירה", "סוג הפנייה": "מס שבח" });
+    const b = await tax.takeTaxLead({ full_name: "רינה שבח", phone_number: "+972521110032", campaign_name: "מס שבח - דצמבר" });
+    const c = await tax.takeTaxLead({ full_name: "יעל שכירה", phone_number: "+972521110033", campaign_name: "שכירים 2" }, { topic: "shevach" });
+    const d = await tax.takeTaxLead({ full_name: "דני שכיר", phone_number: "+972521110034", campaign_name: "שכירים 2" });
+    const topic = async (r: typeof a) => (await prisma.taxLead.findUniqueOrThrow({ where: { id: r.ok ? r.id : "" } })).topic;
+    expect([await topic(a), await topic(b), await topic(c), await topic(d)]).toEqual(["shevach", "shevach", "shevach", "refund"]);
+    // the same person asking about capital gains tax later becomes a capital gains lead
+    await tax.takeTaxLead({ full_name: "דני שכיר", phone_number: "+972521110034", campaign_name: "מס שבח - דצמבר" });
+    expect(await topic(d)).toBe("shevach");
+    await prisma.taxLead.update({ where: { phone: "+972521110034" }, data: { topic: "refund" } });
+
+    await tax.setTaxCost("מס שבח - דצמבר", month, 900);
+    const sh = await tax.taxReport(month, new Date(), "shevach");
+    const rf = await tax.taxReport(month, new Date(), "refund");
+    const all = await tax.taxReport(month, new Date(), "all");
+    expect(sh.lines.map((x) => x.campaign).sort()).toEqual(["מכירת דירה", "מס שבח - דצמבר", "שכירים 2"].sort());
+    expect(sh.lines.find((x) => x.campaign === "מס שבח - דצמבר")).toMatchObject({ leads: 1, cost: 900 });
+    expect(rf.lines.find((x) => x.campaign === "מס שבח - דצמבר")).toBeUndefined();
+    expect(rf.lines.find((x) => x.campaign === "שכירים 2")).toMatchObject({ leads: 1 });
+    expect(sh.total.leads + rf.total.leads).toBe(all.total.leads);
+    const h = await tax.taxHistory(new Date(), "shevach");
+    expect(h.total.leads).toBe(3);
+    expect(h.months[0].cost).toBe(900);
+    expect((await tax.taxHistory(new Date(), "refund")).months[0].cost ?? 0).toBe((all.total.cost ?? 0) - 900);
+  });
+
   it("a row of the sheet keeps the time it came in, in the sheet's ways of writing it", async () => {
     const tax = await import("@/lib/tax");
     const now = new Date(2026, 11, 23, 12, 0);
@@ -1210,6 +1239,10 @@ d("tax refunds: a Google Sheet the system reads by itself", () => {
     const r = m.sheetRow(["תאריך", "שם מלא", "טלפון", "משכורת ברוטו", "סטטוס פלנדו", "האם שכיר/ה"], ["2026-12-01 10:00", "דנה", "0521234567", "עד_6000_₪", "נשלח", "כן,_שכיר/ה"], "פייסבוק");
     expect(r?.body).toEqual({ תאריך: "2026-12-01 10:00", "שם מלא": "דנה", טלפון: "0521234567", "האם שכיר/ה": "כן, שכיר/ה", פלטפורמה: "פייסבוק" });
     expect(m.sheetRow(["שם", "טלפון"], ["<test lead: dummy data for x>", "0521234567"], "")).toBeNull();
+    // capital gains tax: by any column of the row, also one not kept with the lead
+    expect(r?.topic).toBe("refund");
+    expect(m.sheetRow(["תאריך", "שם", "טלפון", "סוג"], ["2026-12-01 10:00", "דנה", "0521234567", "מס שבח"], "")?.topic).toBe("shevach");
+    expect(m.sheetRow(["שם", "טלפון", "מחיר הדירה"], ["דנה", "0521234567", "מס שבח על 2,000,000"], "")?.topic).toBe("shevach");
   });
 
   it("brings in what is in the sheet once, then only new rows, and says when it can't read it", async () => {

@@ -18,6 +18,12 @@
 .tx-nav a{padding:7px 14px;border-radius:9px;color:var(--tx-ink2);text-decoration:none;font-weight:500}
 .tx-nav a:hover{color:var(--tx-ink);background:var(--tx-card)}
 .tx-nav a.on{background:var(--tx-em);color:var(--tx-em-ink);font-weight:700}
+.tx-scope{display:flex;gap:2px;padding:3px;border:1px solid var(--tx-gold);border-radius:999px;background:var(--tx-bg2)}
+.tx-scope button{padding:5px 13px;border:0;border-radius:999px;background:transparent;color:var(--tx-ink2);font:inherit;font-size:var(--fs-1);font-weight:500;cursor:pointer}
+.tx-scope button:hover{color:var(--tx-ink)}
+.tx-scope button.on{background:var(--tx-gold);color:#1b1405;font-weight:700}
+.tx-scope[aria-busy=true]{opacity:.6}
+.tx-topic{display:inline-block;margin-inline-start:6px;padding:1px 7px;border:1px solid var(--tx-gold);border-radius:999px;color:var(--tx-gold);font-size:11px;font-weight:600;vertical-align:middle}
 .tx-back{margin-inline-start:auto;color:var(--tx-ink3)!important;font-size:var(--fs-1);text-decoration:none;border:1px solid var(--tx-line);padding:6px 12px;border-radius:999px}
 .tx-back:hover{color:var(--tx-ink)!important;border-color:var(--tx-line2)}
 .tx-main{max-width:1320px;margin:0 auto;padding:24px 28px 60px}

@@ -44,6 +44,7 @@ export default async function TaxLeadPage({ params }: { params: Promise<{ id: st
           email: l.email ?? "",
           status: l.status,
           campaign: l.campaign ?? "",
+          topic: l.topic,
           refund: l.refund,
           fee: l.fee,
           nextAt: l.nextAt?.toISOString() ?? null,

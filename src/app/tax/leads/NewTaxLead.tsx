@@ -4,11 +4,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { addTaxLeadAction } from "@/app/actions/tax";
 import { useRunner } from "@/components/ui/useRunner";
+import { TAX_TOPICS, type TaxTopic } from "@/lib/taxStatus";
 
 /** Adding a lead by hand: a call that came in, someone who was referred. */
-export function NewTaxLead() {
+export function NewTaxLead({ topic }: { topic: TaxTopic }) {
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ name: "", phone: "", campaign: "", note: "" });
+  const [f, setF] = useState({ name: "", phone: "", campaign: "", note: "", topic: topic as string });
   const [busy, setBusy] = useState(false);
   const runner = useRunner();
   const router = useRouter();
@@ -38,6 +39,16 @@ export function NewTaxLead() {
       <label className="tx-f">
         טלפון
         <input required dir="ltr" inputMode="tel" value={f.phone} onChange={set("phone")} />
+      </label>
+      <label className="tx-f">
+        סוג
+        <select value={f.topic} onChange={(e) => setF({ ...f, topic: e.target.value })}>
+          {(Object.keys(TAX_TOPICS) as TaxTopic[]).map((k) => (
+            <option key={k} value={k}>
+              {TAX_TOPICS[k]}
+            </option>
+          ))}
+        </select>
       </label>
       <label className="tx-f">
         קמפיין / מקור
