@@ -1661,3 +1661,9 @@ a.kpi:hover{background:#F4F7FD}
 .theme-pick button{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:8px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}
 .theme-pick button.on{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue-100);font-weight:600}
 .theme-pick .sw{width:26px;height:26px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
+/* WhatsApp from the business number, in the client's sheets */
+.wa-own{margin-top:14px}
+.wa-own textarea{width:100%;resize:vertical}
+.wa-open-chat{display:inline-block;margin-top:12px;font-size:var(--fs-2)}
+.opts button.opt{width:100%;text-align:start;font:inherit;cursor:pointer}
+.opts button.opt:disabled{opacity:.6;cursor:wait}

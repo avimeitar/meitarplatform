@@ -26,7 +26,8 @@ import {
   unconfirm,
   type PlanView,
 } from "@/lib/whatsapp/broadcast";
-import { chatFor, markChatRead, requireConfig, sendChatTemplate, sendChatText } from "@/lib/whatsapp/chat";
+import { chatFor, markChatRead, requireConfig, sendChatTemplate, sendChatText, windowOpen } from "@/lib/whatsapp/chat";
+import { fillBody, leadValues, resolveParams } from "@/lib/whatsapp/templates";
 import { sameHook, waConfig, waWebhookUrl } from "@/lib/whatsapp/config";
 import { waErrorInfo } from "@/lib/whatsapp/errors";
 import { fakeIncoming } from "@/lib/whatsapp/inbound";
@@ -503,5 +504,68 @@ export async function testMessageAction(phone: string): Promise<ActionResult> {
       throw new ActionError(`ההודעה לא נשלחה: ${waErrorInfo(e instanceof WaApiError ? e.code : null, e instanceof Error ? e.message : null).text}`);
     }
     return { message: "הודעת בדיקה נשלחה. היא אמורה להגיע לטלפון תוך כמה שניות" };
+  });
+}
+
+// ---------------------------------------------------------------- WhatsApp from the client's card, through the business number
+
+export type LeadWaTemplate = { id: string; title: string; text: string; category: string };
+/** How a message reaches this client: from the business number inside the system, or (no number connected) from the person's own WhatsApp. */
+export type LeadWa = { mode: "own" } | { mode: "biz"; chatId: string; window: boolean; templates: LeadWaTemplate[]; autoMeet: boolean };
+
+async function leadInScope(u: CurrentUser, leadId: string) {
+  const lead = await prisma.lead.findFirst({
+    where: { AND: [{ id: id.parse(leadId) }, leadScope(u)] },
+    include: { owner: { select: { name: true } }, project: { select: { name: true } } },
+  });
+  if (!lead) throw new ActionError("הלקוח לא נמצא");
+  return lead;
+}
+
+export async function leadWaAction(leadId: string): Promise<ActionResult<LeadWa>> {
+  return run(async (): Promise<{ data: LeadWa }> => {
+    const u = await requireActionUser();
+    if (!waConfig() || !can(u, "whatsapp.chat")) return { data: { mode: "own" } };
+    const lead = await leadInScope(u, leadId);
+    const chat = await chatFor(lead.phone, lead.id);
+    const marketingOk = lead.consent && !lead.optOutAt;
+    const [rows, meeting, auto] = await Promise.all([
+      prisma.waTemplate.findMany({ where: { status: "APPROVED", category: marketingOk ? { in: ["UTILITY", "MARKETING"] } : "UTILITY" }, orderBy: { title: "asc" } }),
+      prisma.meeting.findFirst({ where: { leadId: lead.id, status: "set", startAt: { gte: new Date() } }, orderBy: { startAt: "asc" }, select: { startAt: true } }),
+      getAutoConfig(),
+    ]);
+    const own = leadValues({ name: lead.name, owner: lead.owner?.name, project: lead.project?.name, sender: u.name, meetingAt: meeting?.startAt });
+    const templates: LeadWaTemplate[] = [];
+    for (const t of rows) {
+      // only templates the system can fill by itself, so one tap sends it
+      const { values, missing } = resolveParams(t.body, own);
+      if (missing.length) continue;
+      templates.push({ id: t.id, title: t.title, text: fillBody(t.body, values), category: t.category });
+    }
+    return { data: { mode: "biz", chatId: chat.id, window: windowOpen(chat.lastInAt), templates, autoMeet: !!(auto.meetSet.on && auto.meetSet.templateId) } };
+  });
+}
+
+export async function sendLeadTextAction(leadId: string, text: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.chat");
+    const lead = await leadInScope(u, leadId);
+    const chat = await chatFor(lead.phone, lead.id);
+    await sendChatText(by(u), chat.id, String(text ?? ""));
+    revalidatePath("/whatsapp");
+    refresh();
+    return { message: "ההודעה נשלחה מהמספר העסקי" };
+  });
+}
+
+export async function sendLeadTemplateAction(leadId: string, templateId: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("whatsapp.chat");
+    const lead = await leadInScope(u, leadId);
+    const chat = await chatFor(lead.phone, lead.id);
+    await sendChatTemplate(by(u), chat.id, id.parse(templateId));
+    revalidatePath("/whatsapp");
+    refresh();
+    return { message: "ההודעה נשלחה מהמספר העסקי" };
   });
 }

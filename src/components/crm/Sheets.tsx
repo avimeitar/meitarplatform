@@ -22,6 +22,7 @@ import { OFFICE } from "@/lib/crm/constants";
 import { LATER, at, dayFull, fT, laterDate, laterLabel, meetDays, pad, slotsFor, sod, addDays, timeWarning, WD } from "@/lib/crm/dates";
 import { DEFAULT_TEMPLATES, fillTemplate, MEETING_TEMPLATE, needsMeeting, type Values } from "@/lib/crm/messages";
 import { firstName } from "./bits";
+import { leadWaAction, sendLeadTemplateAction, sendLeadTextAction, type LeadWa } from "@/app/actions/whatsapp";
 
 // Booking works on the device's own calendar days; the server reads day + time as Israel time.
 const dayKey = (x: Date) => x.getFullYear() + "-" + pad(x.getMonth() + 1) + "-" + pad(x.getDate());
@@ -418,6 +419,30 @@ function MeetingBooked({ lead, start, hostName, onClose }: { lead: SheetLead; st
     drawer.retitle("הפגישה נקבעה");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const wa = useLeadWa(lead.id);
+  if (wa?.mode === "biz")
+    return (
+      <div className="sheet-body">
+        <p className="confirm-q">
+          הפגישה עם {firstName(lead.name)} נקבעה ל{dayFull(start)} בשעה {fT(start)}.
+        </p>
+        {wa.autoMeet ? (
+          <>
+            <p className="muted">אישור הפגישה עם הפרטים והכתובת יוצא ללקוח אוטומטית מהמספר העסקי. אין צורך לשלוח כלום.</p>
+            <button type="button" className="bigbtn light" onClick={onClose}>
+              סגירה
+            </button>
+          </>
+        ) : (
+          <>
+            <BizSend lead={lead} wa={wa} texts={[["פרטי הפגישה והכתובת", text]]} onSent={onClose} />
+            <button type="button" className="bigbtn light" onClick={onClose}>
+              לא עכשיו
+            </button>
+          </>
+        )}
+      </div>
+    );
   return (
     <div className="sheet-body">
       <p className="confirm-q">
@@ -445,11 +470,121 @@ function MeetingBooked({ lead, start, hostName, onClose }: { lead: SheetLead; st
   );
 }
 
-/** Opens the person's own WhatsApp with the text ready, and records it on the lead. */
+/** How a message reaches the client: the business number when it is connected (null while asking). */
+function useLeadWa(leadId: string): LeadWa | null {
+  const [wa, setWa] = useState<LeadWa | null>(null);
+  useEffect(() => {
+    let live = true;
+    leadWaAction(leadId)
+      .then((r) => live && setWa(r.ok && r.data ? r.data : { mode: "own" }))
+      .catch(() => live && setWa({ mode: "own" }));
+    return () => {
+      live = false;
+    };
+  }, [leadId]);
+  return wa;
+}
+
+/** Sends from the business number, inside the system: any message within the 24 hours, an approved template after them. */
+function BizSend({ lead, wa, texts, onSent }: { lead: SheetLead; wa: Extract<LeadWa, { mode: "biz" }>; texts: [string, string][]; onSent: () => void }) {
+  const runner = useRunner();
+  const [busy, setBusy] = useState(false);
+  const [own, setOwn] = useState("");
+  async function send(p: Promise<ActionResult>) {
+    if (busy) return;
+    setBusy(true);
+    const r = await runner(p);
+    setBusy(false);
+    if (r.ok) onSent();
+  }
+  const chatLink = (
+    <a className="link wa-open-chat" href={`/whatsapp?c=${wa.chatId}`}>
+      לכל השיחה עם {firstName(lead.name)}
+    </a>
+  );
+  if (wa.window)
+    return (
+      <>
+        <p className="muted">ההודעה תצא מהמספר העסקי של מיתר, ישר מכאן.</p>
+        <div className="opts">
+          {texts.map(([title, text]) => (
+            <button key={title} type="button" className="opt good" disabled={busy} onClick={() => send(sendLeadTextAction(lead.id, text))}>
+              <span className="oi">
+                <Icon name="wa" />
+              </span>
+              <span>
+                <b>{title}</b>
+                <small>{text}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+        <label className="fld wa-own">
+          <span>או הודעה משלך</span>
+          <textarea rows={3} value={own} onChange={(e) => setOwn(e.target.value)} placeholder={`היי ${firstName(lead.name)}, `} />
+        </label>
+        <button type="button" className="bigbtn wa" disabled={busy || !own.trim()} onClick={() => send(sendLeadTextAction(lead.id, own))}>
+          <Icon name="wa" />
+          {busy ? "שולחים…" : "לשלוח"}
+        </button>
+        {chatLink}
+      </>
+    );
+  return (
+    <>
+      <p className="muted">
+        {firstName(lead.name)} לא כתב/ה לנו ב-24 השעות האחרונות, ולכן Meta מאפשרת לפתוח את השיחה רק בתבנית מאושרת. כשהלקוח יענה, אפשר לכתוב לו חופשי.
+      </p>
+      {wa.templates.length ? (
+        <div className="opts">
+          {wa.templates.map((t) => (
+            <button key={t.id} type="button" className="opt good" disabled={busy} onClick={() => send(sendLeadTemplateAction(lead.id, t.id))}>
+              <span className="oi">
+                <Icon name="wa" />
+              </span>
+              <span>
+                <b>{t.title}</b>
+                <small>{t.text}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="form-error">אין עדיין תבנית מאושרת שאפשר לשלוח ללקוח הזה. מנהל יכול להוסיף תבניות בוואטסאפ, בלשונית ״תבניות״.</p>
+      )}
+      {chatLink}
+    </>
+  );
+}
+
+/** WhatsApp to a client: from the business number when it is connected, otherwise the person's own WhatsApp with the text ready. */
 export function WaSheet({ lead, onDone }: { lead: SheetLead; onDone?: Done }) {
   const drawer = useDrawer();
   const runner = useRunner();
   const messages = useMessages();
+  const wa = useLeadWa(lead.id);
+  if (!wa)
+    return (
+      <div className="sheet-body">
+        <p className="muted" role="status">
+          רגע…
+        </p>
+      </div>
+    );
+  if (wa.mode === "biz")
+    return (
+      <div className="sheet-body">
+        <BizSend
+          lead={lead}
+          wa={wa}
+          texts={messages.ready(lead)}
+          onSent={() => {
+            drawer.close();
+            onDone?.();
+          }}
+        />
+      </div>
+    );
   return (
     <div className="sheet-body">
       <p className="muted">ההודעה תיפתח בוואטסאפ שלך, מוכנה לשליחה. שם לוחצים ״שליחה״.</p>
