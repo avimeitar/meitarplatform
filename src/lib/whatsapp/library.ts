@@ -5,7 +5,7 @@ import { apiCreateTemplate, apiDeleteTemplate, apiEditTemplate, apiListTemplates
 import { waConfig, WaUserError } from "./config";
 import { requireConfig } from "./chat";
 import { waErrorInfo } from "./errors";
-import { freshLinks, READY, type ReadyKey } from "./ready";
+import { freshLinks, OLD_BODIES, OLD_TITLES, READY, type ReadyKey } from "./ready";
 import { checkTemplate, cleanContent, fromMeta, metaPayload, newTemplateName, rejectionText } from "./templates";
 
 type By = { id: string; name: string };
@@ -120,7 +120,8 @@ export async function addReadyTemplates(by: By, keys: ReadyKey[]): Promise<{ ids
   const connected = !!waConfig();
   for (const k of keys) {
     const c = READY[k];
-    let row = await prisma.waTemplate.findFirst({ where: { title: c.title, status: { notIn: ["DELETED", "PENDING_DELETION"] } }, orderBy: { createdAt: "asc" } });
+    const titles = [c.title, ...(OLD_TITLES[c.title] ? [OLD_TITLES[c.title]] : [])];
+    let row = await prisma.waTemplate.findFirst({ where: { title: { in: titles }, status: { notIn: ["DELETED", "PENDING_DELETION"] } }, orderBy: { createdAt: "asc" } });
     if (!row) {
       row = await prisma.waTemplate.create({
         data: { title: c.title, category: c.category, headerKind: "none", header: null, body: c.body, footer: c.footer || null, buttons: c.buttons, examples: c.examples, name: newTemplateName(), createdById: by.id },
@@ -129,19 +130,23 @@ export async function addReadyTemplates(by: By, keys: ReadyKey[]): Promise<{ ids
     }
     ids[k] = row.id;
     // an old Waze link: a draft takes the new one; one Meta already has is submitted again with it
-    const links = freshLinks(row.buttons);
-    if (links) {
+    // what changed in the ready templates since this one was kept: buttons (Waze link, a dropped answer), the words, the title
+    const fresh = freshLinks(row.buttons);
+    const body = OLD_BODIES[row.body] ?? null;
+    const title = row.title !== c.title ? c.title : null;
+    if (fresh || body || title) {
+      const links = fresh ?? (row.buttons as unknown[]);
       if (row.status === "DRAFT") {
-        row = await prisma.waTemplate.update({ where: { id: row.id }, data: { buttons: links as never } });
+        row = await prisma.waTemplate.update({ where: { id: row.id }, data: { buttons: links as never, ...(body ? { body } : {}), ...(title ? { title } : {}) } });
         updated++;
       }
-      else if (row.status === "PENDING") problems.push(`${row.title}: Meta בודקת אותה עכשיו. אחרי שתענה לוחצים שוב כדי לעדכן את הקישור לוויז`);
+      else if (row.status === "PENDING") problems.push(`${row.title}: Meta בודקת אותה עכשיו. אחרי שתענה לוחצים שוב כדי לעדכן את הכפתורים`);
       else if (connected && EDITABLE.includes(row.status)) {
         try {
-          await saveTemplate(by, row.id, { title: row.title, category: row.category, headerKind: row.headerKind, header: row.header ?? "", body: row.body, footer: row.footer ?? "", buttons: links, examples: row.examples }, true);
+          await saveTemplate(by, row.id, { title: title ?? row.title, category: row.category, headerKind: row.headerKind, header: row.header ?? "", body: body ?? row.body, footer: row.footer ?? "", buttons: links, examples: row.examples }, true);
           updated++;
         } catch (e) {
-          problems.push(`${row.title}: ${e instanceof WaUserError ? e.userMessage : "הקישור לא עודכן"}`);
+          problems.push(`${row.title}: ${e instanceof WaUserError ? e.userMessage : "הכפתורים לא עודכנו"}`);
         }
         continue;
       }

@@ -6,7 +6,6 @@ import { cleanContent, type TplContent } from "./templates";
 const ANSWERS = [
   { kind: "reply", text: "אפשר להתקשר עכשיו", act: "call" },
   { kind: "reply", text: "מתי נוח לכם?", act: "when" },
-  { kind: "reply", text: "כבר לא רלוונטי", act: "lost" },
 ] as const;
 
 export type ReadyKey = "na1" | "na2" | "na3" | "welcome" | "meetSet" | "dayCar" | "dayNoCar" | "morning" | "metroPt";
@@ -17,11 +16,23 @@ export const WAZE_URL =
 /** Waze links the ready-made templates had before, which are replaced where they are still kept. */
 export const OLD_WAZE = ["https://waze.com/ul?ll=32.08977,34.86480&navigate=yes"];
 
-/** Buttons with an old Waze link changed to the current one, or null when none has one. */
+const NA3_BODY = "היי {לקוח}, לא הצלחנו לתפוס אותך. נשמח לחזור אליך לגבי {פרויקט} בזמן שנוח לך 🙂";
+/** Ready templates that changed: the title they had, and the words they had, which are replaced where still kept. */
+export const OLD_TITLES: Record<string, string> = { "נחזור אליך בזמן שנוח לך": "לסגור את הפנייה?" };
+export const OLD_BODIES: Record<string, string> = {
+  "היי {לקוח}, לא הצלחנו לתפוס אותך. לסגור את הפנייה שלך על {פרויקט}, או שנחזור אליך בזמן שנוח לך?": NA3_BODY,
+};
+
+/** Buttons the ready templates no longer have: "כבר לא רלוונטי" (the office asked to leave it out). */
+const DROPPED_ACTS = ["lost"];
+
+/** The buttons as they are now: an old Waze link changed to the current one, a dropped answer left out. Null when nothing changed. */
 export function freshLinks(buttons: unknown): unknown[] | null {
   if (!Array.isArray(buttons)) return null;
   let changed = false;
-  const out = buttons.map((b) => {
+  const kept = buttons.filter((b) => !(b && typeof b === "object" && DROPPED_ACTS.includes((b as { act?: string }).act ?? "")));
+  if (kept.length !== buttons.length) changed = true;
+  const out = kept.map((b) => {
     if (b && typeof b === "object" && OLD_WAZE.includes((b as { url?: string }).url ?? "")) {
       changed = true;
       return { ...b, url: WAZE_URL };
@@ -50,13 +61,12 @@ export const READY: Record<ReadyKey, TplContent> = {
     buttons: ANSWERS,
   }),
   na3: cleanContent({
-    title: "לסגור את הפנייה?",
+    title: "נחזור אליך בזמן שנוח לך",
     category: "UTILITY",
-    body: "היי {לקוח}, לא הצלחנו לתפוס אותך. לסגור את הפנייה שלך על {פרויקט}, או שנחזור אליך בזמן שנוח לך?",
+    body: NA3_BODY,
     buttons: [
       { kind: "reply", text: "תחזרו אליי", act: "call" },
       { kind: "reply", text: "מתי נוח לכם?", act: "when" },
-      { kind: "reply", text: "אפשר לסגור", act: "lost" },
     ],
   }),
   welcome: cleanContent({
