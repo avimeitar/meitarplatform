@@ -8,6 +8,7 @@ import { requirePageUser } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { archiveAccessList, archiveScope } from "@/lib/archiveAccess";
 import { ArchiveAccess } from "./ArchiveAccess";
+import { RestoreButton } from "./RestoreButton";
 import { hiddenColumns } from "@/lib/columns";
 import { ColumnPicker } from "@/components/ui/ColumnPicker";
 import { SortTh, type ColumnSorts } from "@/components/ui/SortTh";
@@ -100,7 +101,7 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
           <p className="sub">
             {scope.full
               ? "לקוחות, פגישות, משימות ופרויקטים שהועברו לארכיון, כמו שהיו ביום ההעברה, עם כל ההיסטוריה. רק מנהלי מערכת ומי שקיבל גישה רואים את המסך הזה."
-              : `לקוחות שהועברו לארכיון ונוצרו מ-${day(from!)} והלאה, כמו שהיו ביום ההעברה, עם כל ההיסטוריה. לקריאה בלבד.`}
+              : `לקוחות שהועברו לארכיון ונוצרו מ-${day(from!)} והלאה, כמו שהיו ביום ההעברה, עם כל ההיסטוריה. ״לקוח שלי״ מחזיר לקוח למערכת, משייך אותו אליך ומוציא אותו מהארכיון.`}
           </p>
         </div>
         {scope.full && (
@@ -195,6 +196,7 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
                     {c.label}
                   </SortTh>
                 ))}
+                {kind === "lead" && <th />}
               </tr>
             </thead>
             <tbody>
@@ -212,6 +214,11 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
                         {cell(c.key, r)}
                       </td>
                     ),
+                  )}
+                  {kind === "lead" && (
+                    <td className="ar-restore">
+                      <RestoreButton id={r.id} small />
+                    </td>
                   )}
                 </tr>
               ))}

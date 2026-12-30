@@ -1674,3 +1674,4 @@ a.kpi:hover{background:#F4F7FD}
 .ar-access-list li span{color:var(--ink-2);flex:1}
 .ar-access-form{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:12px}
 .ar-access-form .fld{min-width:200px}
+.ar-restore{width:1%;white-space:nowrap}
