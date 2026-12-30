@@ -93,7 +93,8 @@ export async function sendChatTemplate(by: By, chatId: string, templateId: strin
   }
   const meeting = lead ? await prisma.meeting.findFirst({ where: { leadId: lead.id, status: "set", startAt: { gte: new Date() } }, orderBy: { startAt: "asc" }, select: { startAt: true } }) : null;
   const own: Record<string, string> = {
-    ...leadValues({ name: lead?.name ?? chat.profileName ?? "", owner: lead?.owner?.name, project: lead?.project?.name, sender: by.name, meetingAt: meeting?.startAt }),
+    // a person sends it by hand: the message is in their name, also where the template signs with the client's manager
+    ...leadValues({ name: lead?.name ?? chat.profileName ?? "", owner: by.name, project: lead?.project?.name, sender: by.name, meetingAt: meeting?.startAt }),
   };
   for (const [k, v] of Object.entries(custom)) if (cleanParam(v)) own[k] = cleanParam(v);
   const { params, values, missing } = resolveParams(t.body, own);

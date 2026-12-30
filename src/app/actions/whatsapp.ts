@@ -534,7 +534,8 @@ export async function leadWaAction(leadId: string): Promise<ActionResult<LeadWa>
       prisma.meeting.findFirst({ where: { leadId: lead.id, status: "set", startAt: { gte: new Date() } }, orderBy: { startAt: "asc" }, select: { startAt: true } }),
       getAutoConfig(),
     ]);
-    const own = leadValues({ name: lead.name, owner: lead.owner?.name, project: lead.project?.name, sender: u.name, meetingAt: meeting?.startAt });
+    // sent by hand: in the sender's name, as sendChatTemplate fills it
+    const own = leadValues({ name: lead.name, owner: u.name, project: lead.project?.name, sender: u.name, meetingAt: meeting?.startAt });
     const templates: LeadWaTemplate[] = [];
     for (const t of rows) {
       // only templates the system can fill by itself, so one tap sends it

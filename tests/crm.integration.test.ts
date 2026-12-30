@@ -739,6 +739,19 @@ d("CRM rules on a real database", () => {
     expect(await bulk.bulkLeadIds(agent, { filter: { view: "all", project: proj.id } })).toEqual([]);
   });
 
+  it("a template sent by hand is in the sender's name, also where it signs with the client's manager", async () => {
+    process.env.WHATSAPP_FAKE = "1";
+    const chat = await import("@/lib/whatsapp/chat");
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.create({ data: { id: "u-own", name: "אורנה לוי", email: "u-own@users.meitar.invalid", roleId: role.id } });
+    const lead = await prisma.lead.create({ data: { name: "דנה כהן", phone: "0521112233", source: "בדיקה", ownerId: "u-own" } });
+    const t = await prisma.waTemplate.create({ data: { name: "na_by_hand", title: "ניסינו", category: "UTILITY", status: "APPROVED", body: "היי {לקוח}, כאן {מנהל הלקוח} מקבוצת מיתר" } });
+    const c = await chat.chatFor(lead.phone, lead.id);
+    await chat.sendChatTemplate({ id: "u-own", name: "אבי אבוטבול" }, c.id, t.id);
+    const m = await prisma.waMessage.findFirstOrThrow({ where: { chatId: c.id }, orderBy: { createdAt: "desc" } });
+    expect(m.text).toBe("היי דנה, כאן אבי מקבוצת מיתר");
+  });
+
   it("the number's guard stops broadcasts when the quality drops, and a broadcast people push back on", async () => {
     const g = await import("@/lib/whatsapp/guard");
     const bc = await import("@/lib/whatsapp/broadcast");
