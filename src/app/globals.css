@@ -1667,3 +1667,10 @@ a.kpi:hover{background:#F4F7FD}
 .wa-open-chat{display:inline-block;margin-top:12px;font-size:var(--fs-2)}
 .opts button.opt{width:100%;text-align:start;font:inherit;cursor:pointer}
 .opts button.opt:disabled{opacity:.6;cursor:wait}
+/* who else sees the archive */
+.ar-access{margin-bottom:16px}
+.ar-access-list{list-style:none;margin:10px 0;padding:0;display:grid;gap:6px}
+.ar-access-list li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#FAFBFE}
+.ar-access-list li span{color:var(--ink-2);flex:1}
+.ar-access-form{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:12px}
+.ar-access-form .fld{min-width:200px}

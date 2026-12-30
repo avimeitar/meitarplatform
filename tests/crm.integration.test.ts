@@ -774,6 +774,41 @@ d("CRM rules on a real database", () => {
     expect(m.text).toBe("היי דנה, כאן אבי מקבוצת מיתר");
   });
 
+  it("archive access: a person sees only archived clients created from the chosen day, to read", async () => {
+    const acc = await import("@/lib/archiveAccess");
+    const { archiveQuery, archivePageIds } = await import("@/app/(app)/archive/query");
+    type Me = import("@/lib/session").CurrentUser;
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.create({ data: { id: "u-arch", name: "אורנה", email: "u-arch@users.meitar.invalid", roleId: role.id } });
+    const orna = { id: "u-arch", name: "אורנה", firstName: "אורנה", phone: null, email: "", roleId: role.id, roleName: "", roleKey: null, permissions: ["leads.edit"] } as Me;
+    const admin = { ...orna, id: "u-admin-x", permissions: ["archive.manage"] } as Me;
+    expect(await acc.archiveScope(orna)).toBeNull();
+    expect(await acc.archiveScope(admin)).toEqual({ full: true });
+    const b = await prisma.archiveBatch.create({ data: { byName: "מנהל", kept: [], counts: {} } });
+    await prisma.archiveRecord.createMany({
+      data: [
+        { batchId: b.id, kind: "lead", originalId: "a", name: "ישן", at: new Date("2026-09-30T10:00:00Z"), data: {} },
+        { batchId: b.id, kind: "lead", originalId: "b", name: "חדש", at: new Date("2026-10-01T08:00:00Z"), data: {} },
+        { batchId: b.id, kind: "meeting", originalId: "c", name: "פגישה", at: new Date("2026-11-01T08:00:00Z"), data: {} },
+      ],
+    });
+    await acc.setArchiveAccess("u-arch", "2026-10-01");
+    const scope = await acc.archiveScope(orna);
+    expect(scope && !scope.full && scope.from.toISOString()).toBe("2026-09-30T22:00:00.000Z");
+    const from = scope && !scope.full ? scope.from : undefined;
+    // asking for meetings still gets clients only
+    const { where, kind } = archiveQuery({ kind: "meeting" }, from);
+    expect(kind).toBe("lead");
+    // other tests leave archived records too: look at this batch
+    expect((await prisma.archiveRecord.findMany({ where: { AND: [where, { batchId: b.id }] } })).map((r) => r.name)).toEqual(["חדש"]);
+    const ids = await archivePageIds({ kind: "meeting", q: "חדש" }, 0, 50, from);
+    expect((await prisma.archiveRecord.findMany({ where: { id: { in: ids }, batchId: b.id } })).map((r) => r.name)).toEqual(["חדש"]);
+    expect(await archivePageIds({ q: "ישן" }, 0, 50, from).then((x) => prisma.archiveRecord.count({ where: { id: { in: x }, batchId: b.id } }))).toBe(0);
+    expect(await acc.archiveAccessList()).toEqual([{ userId: "u-arch", name: "אורנה", from: "2026-10-01" }]);
+    await acc.setArchiveAccess("u-arch", null);
+    expect(await acc.archiveScope(orna)).toBeNull();
+  });
+
   it("the number's guard stops broadcasts when the quality drops, and a broadcast people push back on", async () => {
     const g = await import("@/lib/whatsapp/guard");
     const bc = await import("@/lib/whatsapp/broadcast");

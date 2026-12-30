@@ -19,12 +19,12 @@ const NewLeadCtx = createContext<(prefill?: string) => void>(() => {});
 export const useNewLead = () => useContext(NewLeadCtx);
 
 /** management: the system administrators, who see the management screens and look different in the menu */
-export type ShellUser = { id: string; name: string; firstName: string; roleName: string; permissions: Permission[]; management?: boolean; tax?: boolean };
+export type ShellUser = { id: string; name: string; firstName: string; roleName: string; permissions: Permission[]; management?: boolean; tax?: boolean; archive?: boolean };
 export type NavCounts = Partial<Record<"work" | "leads" | "wa" | "meetings" | "tasks", number>>;
 
 // hours: shown to whoever reports hours, and to whoever manages them
 export type SavedViewLink = { id: string; name: string; href: string };
-type NavItem = { href: string; label: string; icon: IconName; key?: keyof NavCounts; need?: Permission[]; hours?: true; admin?: true; tax?: true };
+type NavItem = { href: string; label: string; icon: IconName; key?: keyof NavCounts; need?: Permission[]; hours?: true; admin?: true; tax?: true; archive?: true };
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "עבודה יומית",
@@ -60,7 +60,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/settings", label: "רשימות והגדרות", icon: "filter", need: ["lists.manage"] },
       { href: "/import", label: "ייבוא מפיירברי", icon: "upload", need: ["leads.import"] },
       { href: "/audit", label: "יומן פעולות", icon: "list", need: ["audit.view"] },
-      { href: "/archive", label: "ארכיון", icon: "archive", need: ["archive.manage"] },
+      { href: "/archive", label: "ארכיון", icon: "archive", archive: true },
     ],
   },
 ];
@@ -130,7 +130,7 @@ function ShellInner({ user, counts, projects, people, shift, leadOwner, lists, v
         </div>
         <nav className="nav" aria-label="ניווט ראשי">
           {NAV.map((g) => {
-            const items = g.items.filter((it) => (it.tax ? !!user.tax : it.admin ? !!user.management : it.hours ? shift.tracked || has("hours.manage") : !it.need || it.need.some(has)));
+            const items = g.items.filter((it) => (it.archive ? !!user.archive : it.tax ? !!user.tax : it.admin ? !!user.management : it.hours ? shift.tracked || has("hours.manage") : !it.need || it.need.some(has)));
             if (!items.length) return null;
             return (
               <div key={g.group}>
