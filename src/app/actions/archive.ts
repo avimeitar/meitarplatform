@@ -5,6 +5,8 @@ import { run, type ActionResult } from "@/lib/action";
 import { archiveAll, archiveFacebook, archivePreview, CONFIRM_WORDS, facebookPreview, type ArchiveCounts } from "@/lib/archive";
 import { audit } from "@/lib/audit";
 import { ActionError, requestIp, requireActionUser } from "@/lib/session";
+import { prisma } from "@/lib/db";
+import { setArchiveAccess } from "@/lib/archiveAccess";
 
 const ids = (list: unknown) => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && x.length < 60).slice(0, 200) : []);
 
@@ -48,5 +50,21 @@ export async function archiveFacebookAction(confirm: string): Promise<ActionResu
     revalidatePath("/", "layout");
     const c = r.counts;
     return { message: `הועברו לארכיון ${c.leads} לקוחות שהגיעו מפייסבוק, עם ${c.meetings} פגישות ו-${c.tasks} משימות`, data: c };
+  });
+}
+
+/** Opens the archive's clients to one person, from a day on (read only), or closes it. System administrators only. */
+export async function setArchiveAccessAction(userId: string, from: string | null): Promise<ActionResult> {
+  return run(async () => {
+    const u = await requireActionUser("archive.manage");
+    const id = String(userId ?? "").slice(0, 60);
+    const person = await prisma.user.findFirst({ where: { id, deletedAt: null }, select: { id: true, name: true } });
+    if (!person) throw new ActionError("המשתמש לא נמצא");
+    const day = from === null ? null : String(from ?? "").trim();
+    if (day !== null && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ActionError("צריך לבחור מאיזה תאריך", "from");
+    await setArchiveAccess(person.id, day);
+    await audit({ actorId: u.id, actorName: u.name, action: "archive.access", targetType: "user", targetId: person.id, meta: { name: person.name, from: day ?? "נסגר" }, ip: await requestIp() });
+    revalidatePath("/", "layout");
+    return { message: day ? `${person.name} רואה עכשיו בארכיון לקוחות שנוצרו מ-${day.split("-").reverse().join(".")}` : `הגישה של ${person.name} לארכיון נסגרה` };
   });
 }

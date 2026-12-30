@@ -5,6 +5,9 @@ import { ARCHIVE_KINDS, likelyKept } from "@/lib/archive";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
 import { requirePageUser } from "@/lib/session";
+import { redirect } from "next/navigation";
+import { archiveAccessList, archiveScope } from "@/lib/archiveAccess";
+import { ArchiveAccess } from "./ArchiveAccess";
 import { hiddenColumns } from "@/lib/columns";
 import { ColumnPicker } from "@/components/ui/ColumnPicker";
 import { SortTh, type ColumnSorts } from "@/components/ui/SortTh";
@@ -20,18 +23,23 @@ type Counts = { leads?: number; meetings?: number; tasks?: number; projects?: nu
 
 /** What moved to the archive, read only. System administrators only. */
 export default async function ArchivePage({ searchParams }: { searchParams: Promise<ArchiveParams> }) {
-  await requirePageUser("archive.manage");
+  const u = await requirePageUser();
+  const scope = await archiveScope(u);
+  if (!scope) redirect("/denied");
+  const from = scope.full ? undefined : scope.from;
   const sp = await searchParams;
-  const { kind, q, project, where } = archiveQuery(sp);
+  const { kind, q, project, where } = archiveQuery(sp, from);
   const page = Math.max(0, Math.floor(Number(sp.p)) || 0);
-  const ids = await archivePageIds(sp, page * PAGE, PAGE);
-  const [found, total, byKind, projectNames, batches, projects] = await Promise.all([
+  const ids = await archivePageIds(sp, page * PAGE, PAGE, from);
+  const [found, total, byKind, projectNames, batches, projects, access, people] = await Promise.all([
     prisma.archiveRecord.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, phone: true, project: true, status: true, owner: true, at: true, data: true } }),
     prisma.archiveRecord.count({ where }),
-    prisma.archiveRecord.groupBy({ by: ["kind"], _count: { _all: true } }),
-    prisma.archiveRecord.groupBy({ by: ["project"], where: { project: { not: null } }, orderBy: { project: "asc" } }),
-    prisma.archiveBatch.findMany({ orderBy: { createdAt: "desc" }, take: 10 }),
-    prisma.project.findMany({ orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, active: true } }),
+    prisma.archiveRecord.groupBy({ by: ["kind"], where: from ? { kind: "lead", at: { gte: from } } : {}, _count: { _all: true } }),
+    prisma.archiveRecord.groupBy({ by: ["project"], where: { project: { not: null }, ...(from ? { kind: "lead", at: { gte: from } } : {}) }, orderBy: { project: "asc" } }),
+    scope.full ? prisma.archiveBatch.findMany({ orderBy: { createdAt: "desc" }, take: 10 }) : Promise.resolve([]),
+    scope.full ? prisma.project.findMany({ orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, active: true } }) : Promise.resolve([]),
+    scope.full ? archiveAccessList() : Promise.resolve([]),
+    scope.full ? prisma.user.findMany({ where: { active: true, deletedAt: null }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : Promise.resolve([]),
   ]);
   const order = new Map(ids.map((id, i) => [id, i]));
   const rows = found.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
@@ -89,8 +97,13 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
       <div className="page-head">
         <div>
           <h1>ארכיון</h1>
-          <p className="sub">לקוחות, פגישות, משימות ופרויקטים שהועברו לארכיון, כמו שהיו ביום ההעברה, עם כל ההיסטוריה. רק מנהלי מערכת רואים את המסך הזה.</p>
+          <p className="sub">
+            {scope.full
+              ? "לקוחות, פגישות, משימות ופרויקטים שהועברו לארכיון, כמו שהיו ביום ההעברה, עם כל ההיסטוריה. רק מנהלי מערכת ומי שקיבל גישה רואים את המסך הזה."
+              : `לקוחות שהועברו לארכיון ונוצרו מ-${day(from!)} והלאה, כמו שהיו ביום ההעברה, עם כל ההיסטוריה. לקריאה בלבד.`}
+          </p>
         </div>
+        {scope.full && (
         <div className="head-actions">
           {/* a plain link: the file downloads, and can go straight into a Google Drive folder */}
           <a className="btn ghost" href="/api/backup" download>
@@ -105,7 +118,9 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
           )}
           <ArchiveRun projects={projects.map((p) => ({ id: p.id, name: p.name, active: p.active, suggested: likelyKept(p.name) }))} />
         </div>
+        )}
       </div>
+      {scope.full && <ArchiveAccess people={people.filter((p) => p.id !== u.id)} access={access} />}
 
       {batches.length > 0 && (
         <div className="panel ar-batches">
@@ -129,7 +144,7 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
       )}
 
       <div className="views" role="group" aria-label="מה בארכיון">
-        {ARCHIVE_KINDS.map((k) => (
+        {ARCHIVE_KINDS.filter((k) => scope.full || k.key === "lead").map((k) => (
           <Link key={k.key} className={"view" + (k.key === kind ? " on" : "")} href={`/archive?kind=${k.key}`} aria-current={k.key === kind ? "page" : undefined}>
             {k.label} <b>{kindCount(k.key)}</b>
           </Link>

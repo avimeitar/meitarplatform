@@ -5,6 +5,7 @@ import { ARCHIVE_KINDS, type ArchiveKind } from "@/lib/archive";
 import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
 import { requirePageUser } from "@/lib/session";
+import { archiveScope } from "@/lib/archiveAccess";
 import { day, dayTime, statusText } from "../labels";
 
 export const metadata = { title: "ארכיון" };
@@ -27,10 +28,13 @@ type LeadData = {
 
 /** One archived record, as it was on the day it moved. Read only. */
 export default async function ArchiveRecordPage({ params }: { params: Promise<{ id: string }> }) {
-  await requirePageUser("archive.manage");
+  const u = await requirePageUser();
+  const scope = await archiveScope(u);
+  if (!scope) notFound();
   const { id } = await params;
   const r = await prisma.archiveRecord.findUnique({ where: { id }, include: { batch: { select: { createdAt: true, byName: true } } } });
-  if (!r) notFound();
+  // someone with access from a day on: only clients created from that day
+  if (!r || (!scope.full && (r.kind !== "lead" || r.at < scope.from))) notFound();
   const kind = r.kind as ArchiveKind;
   const kindLabel = ARCHIVE_KINDS.find((k) => k.key === kind)?.label ?? "";
   // a client's meeting or task leads back to the client, moved in the same batch
