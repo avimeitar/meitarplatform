@@ -2,11 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { run, type ActionResult } from "@/lib/action";
-import { archiveAll, archiveFacebook, archivePreview, CONFIRM_WORDS, facebookPreview, type ArchiveCounts } from "@/lib/archive";
+import { restoreFromArchive, archiveAll, archiveFacebook, archivePreview, CONFIRM_WORDS, facebookPreview, type ArchiveCounts } from "@/lib/archive";
 import { audit } from "@/lib/audit";
 import { ActionError, requestIp, requireActionUser } from "@/lib/session";
 import { prisma } from "@/lib/db";
-import { setArchiveAccess } from "@/lib/archiveAccess";
+import { archiveScope, setArchiveAccess } from "@/lib/archiveAccess";
 
 const ids = (list: unknown) => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && x.length < 60).slice(0, 200) : []);
 
@@ -66,5 +66,21 @@ export async function setArchiveAccessAction(userId: string, from: string | null
     await audit({ actorId: u.id, actorName: u.name, action: "archive.access", targetType: "user", targetId: person.id, meta: { name: person.name, from: day ?? "נסגר" }, ip: await requestIp() });
     revalidatePath("/", "layout");
     return { message: day ? `${person.name} רואה עכשיו בארכיון לקוחות שנוצרו מ-${day.split("-").reverse().join(".")}` : `הגישה של ${person.name} לארכיון נסגרה` };
+  });
+}
+
+/** Brings an archived client back as a regular client of whoever pressed: source "ארכיון", out of the archive. */
+export async function restoreArchivedAction(recordId: string): Promise<ActionResult<{ leadId: string }>> {
+  return run(async () => {
+    const u = await requireActionUser();
+    const scope = await archiveScope(u);
+    const id = String(recordId ?? "").slice(0, 60);
+    const r = await prisma.archiveRecord.findUnique({ where: { id }, select: { kind: true, at: true, name: true } });
+    if (!scope || !r || r.kind !== "lead" || (!scope.full && r.at < scope.from)) throw new ActionError("הלקוח לא נמצא בארכיון");
+    const res = await restoreFromArchive({ id: u.id, name: u.name }, id);
+    if ("exists" in res) throw new ActionError("הטלפון הזה כבר שייך ללקוח במערכת. אפשר לחפש אותו ברשימת הלקוחות");
+    await audit({ actorId: u.id, actorName: u.name, action: "archive.restore", targetType: "lead", targetId: res.leadId, meta: { name: r.name }, ip: await requestIp() });
+    revalidatePath("/", "layout");
+    return { message: `${r.name} חזר מהארכיון ושויך אליך`, data: res };
   });
 }

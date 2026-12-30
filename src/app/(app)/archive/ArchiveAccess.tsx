@@ -26,7 +26,7 @@ export function ArchiveAccess({ people, access }: { people: { id: string; name: 
       <div className="panel-head">
         <h2>גישה לנציגים</h2>
       </div>
-      <p className="muted">מי שמקבל גישה רואה בארכיון רק לקוחות שנוצרו מהתאריך שבוחרים והלאה, לקריאה בלבד. בלי פגישות, משימות, ייצוא או העברה.</p>
+      <p className="muted">מי שמקבל גישה רואה בארכיון רק לקוחות שנוצרו מהתאריך שבוחרים והלאה, ויכול להחזיר לקוח למערכת ולשייך אותו אליו (מקור ההגעה יהיה ״ארכיון״). בלי פגישות, משימות, ייצוא או העברה לארכיון.</p>
       {access.length > 0 && (
         <ul className="ar-access-list">
           {access.map((a) => (

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { formatPhone } from "@/lib/phone";
 import { requirePageUser } from "@/lib/session";
 import { archiveScope } from "@/lib/archiveAccess";
+import { RestoreButton } from "../RestoreButton";
 import { day, dayTime, statusText } from "../labels";
 
 export const metadata = { title: "ארכיון" };
@@ -51,9 +52,14 @@ export default async function ArchiveRecordPage({ params }: { params: Promise<{ 
         <div>
           <h1>{r.name}</h1>
           <p className="sub">
-            בארכיון מ-{day(r.batch.createdAt)}, העביר {r.batch.byName}. כך זה היה ביום ההעברה, לקריאה בלבד.
+            בארכיון מ-{day(r.batch.createdAt)}, העביר {r.batch.byName}. כך זה היה ביום ההעברה.
           </p>
         </div>
+        {kind === "lead" && (
+          <div className="head-actions">
+            <RestoreButton id={r.id} />
+          </div>
+        )}
         {client && (
           <div className="head-actions">
             <Link className="btn ghost" href={`/archive/${client.id}`}>

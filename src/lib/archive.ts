@@ -2,7 +2,7 @@
 // system administrators. A move to the archive copies everything first and removes it from the system only
 // after the copy is complete, in one transaction: it either all happens or nothing does.
 import type { Prisma } from "@/generated/prisma/client";
-import { taskState } from "./crm/constants";
+import { isMeetingStatus, MS, taskState } from "./crm/constants";
 import { prisma } from "./db";
 
 export { ARCHIVE_KINDS, CONFIRM_WORDS, isArchiveKind, likelyKept, type ArchiveCounts, type ArchiveKind } from "./archive-words";
@@ -270,4 +270,62 @@ async function moveToArchive(by: { id: string; name: string }, scope: Scope): Pr
 export async function archivedClient(phone: string): Promise<{ id: string; at: Date } | null> {
   const r = await prisma.archiveRecord.findFirst({ where: { kind: "lead", phone }, orderBy: { at: "desc" }, select: { id: true, at: true } });
   return r;
+}
+
+export const FROM_ARCHIVE = "ארכיון";
+
+type ArchivedLead = {
+  email?: string | null;
+  consent?: boolean;
+  activities?: { at: string | null; kind: string; direction?: string | null; text: string; by: string | null; auto: string | null; tags?: string[]; file?: string | null }[];
+  meetings?: { startAt: string | null; status: string; place?: string | null }[];
+};
+
+/**
+ * Brings an archived client back as a regular client, owned by whoever pressed the button, with "ארכיון" as the
+ * source and the old history on the card. The client leaves the archive. When the phone is already a client, says which one.
+ */
+export async function restoreFromArchive(by: { id: string; name: string }, recordId: string): Promise<{ leadId: string } | { exists: string }> {
+  return prisma.$transaction(async (tx) => {
+    const r = await tx.archiveRecord.findUnique({ where: { id: recordId } });
+    if (!r || r.kind !== "lead") throw new Error("not an archived client");
+    if (r.phone) {
+      const there = await tx.lead.findUnique({ where: { phone: r.phone }, select: { id: true } });
+      if (there) return { exists: there.id };
+    }
+    const d = (r.data ?? {}) as ArchivedLead;
+    const project = r.project ? await tx.project.findFirst({ where: { name: r.project }, select: { id: true } }) : null;
+    const users = await tx.user.findMany({ select: { id: true, name: true } });
+    const userId = new Map(users.map((u) => [u.name, u.id]));
+    const lead = await tx.lead.create({
+      data: {
+        name: r.name,
+        phone: r.phone ?? `archive-${r.id}`,
+        email: d.email ?? null,
+        source: FROM_ARCHIVE,
+        projectId: project?.id ?? null,
+        ownerId: by.id,
+        createdById: by.id,
+        consent: !!d.consent,
+        ...(d.consent ? { consentAt: new Date(), consentFrom: "נשמר מלפני הארכיון" } : {}),
+        inquiries: { create: { source: FROM_ARCHIVE, projectId: project?.id ?? null } },
+      },
+    });
+    if (r.phone) await tx.waChat.updateMany({ where: { phone: r.phone, leadId: null }, data: { leadId: lead.id } });
+    await tx.leadAssignment.create({ data: { leadId: lead.id, userId: by.id, byId: by.id } });
+    // the old story, as it was
+    const old = (d.activities ?? []).filter((a) => a && typeof a.text === "string");
+    for (const part of chunks(old, 500))
+      await tx.activity.createMany({
+        data: part.map((a) => ({ leadId: lead.id, kind: a.kind || "note", direction: a.direction ?? null, text: a.text, file: a.file ?? null, auto: a.auto ?? null, tags: a.tags ?? [], userId: a.by ? (userId.get(a.by) ?? null) : null, createdAt: a.at ? new Date(a.at) : r.at })),
+      });
+    const met = (d.meetings ?? []).filter((m) => m.startAt);
+    if (met.length)
+      await tx.activity.create({
+        data: { leadId: lead.id, kind: "note", text: "פגישות מלפני הארכיון: " + met.map((m) => `${new Date(m.startAt!).toLocaleDateString("he-IL", { timeZone: "Asia/Jerusalem" })} (${isMeetingStatus(m.status) ? MS[m.status].l : m.status})`).join(", "), userId: null },
+      });
+    await tx.activity.create({ data: { leadId: lead.id, kind: "in", text: `הלקוח הוחזר מהארכיון. מקור: ${FROM_ARCHIVE}`, auto: `שויך ל${by.name}`, userId: by.id } });
+    await tx.archiveRecord.delete({ where: { id: r.id } });
+    return { leadId: lead.id };
+  });
 }

@@ -809,6 +809,31 @@ d("CRM rules on a real database", () => {
     expect(await acc.archiveScope(orna)).toBeNull();
   });
 
+  it("an archived client comes back as a regular client of whoever pressed, from the source ארכיון, and leaves the archive", async () => {
+    const { restoreFromArchive } = await import("@/lib/archive");
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.create({ data: { id: "u-rest", name: "מחזירה", email: "u-rest@users.meitar.invalid", roleId: role.id } });
+    const b = await prisma.archiveBatch.create({ data: { byName: "מנהל", kept: [], counts: {} } });
+    const rec = await prisma.archiveRecord.create({
+      data: {
+        batchId: b.id, kind: "lead", originalId: "old1", name: "חוזר", phone: "+972521777001", at: new Date("2026-10-10T08:00:00Z"),
+        data: { email: "x@y.z", consent: true, activities: [{ at: "2026-10-11T08:00:00.000Z", kind: "call", text: "שיחה ישנה", by: "מחזירה", auto: null }], meetings: [{ startAt: "2026-10-12T08:00:00.000Z", status: "held" }] },
+      },
+    });
+    const r = await restoreFromArchive({ id: "u-rest", name: "מחזירה" }, rec.id);
+    if (!("leadId" in r)) throw new Error("not restored");
+    const lead = await prisma.lead.findUniqueOrThrow({ where: { id: r.leadId }, include: { activities: { orderBy: { createdAt: "asc" } }, assignments: true } });
+    expect([lead.source, lead.ownerId, lead.status, lead.email, lead.consent]).toEqual(["ארכיון", "u-rest", "new", "x@y.z", true]);
+    expect(lead.activities[0]).toMatchObject({ kind: "call", text: "שיחה ישנה", userId: "u-rest" });
+    expect(lead.activities.some((x) => x.text.startsWith("פגישות מלפני הארכיון") && x.text.includes("התקיימה"))).toBe(true);
+    expect(lead.assignments.map((x) => x.userId)).toEqual(["u-rest"]);
+    expect(await prisma.archiveRecord.count({ where: { id: rec.id } })).toBe(0);
+    // the same phone again: the client is already in the system
+    const again = await prisma.archiveRecord.create({ data: { batchId: b.id, kind: "lead", originalId: "old2", name: "חוזר", phone: "+972521777001", at: new Date(), data: {} } });
+    expect(await restoreFromArchive({ id: "u-rest", name: "מחזירה" }, again.id)).toEqual({ exists: r.leadId });
+    expect(await prisma.archiveRecord.count({ where: { id: again.id } })).toBe(1);
+  });
+
   it("the number's guard stops broadcasts when the quality drops, and a broadcast people push back on", async () => {
     const g = await import("@/lib/whatsapp/guard");
     const bc = await import("@/lib/whatsapp/broadcast");
