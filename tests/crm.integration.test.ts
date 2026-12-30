@@ -950,7 +950,28 @@ d("automations, campaign costs and Meta events on a real database", () => {
     expect(r).toMatchObject({ cost: 2000, leads: 2, meetings: 2, held: 1, deals: 1 });
     expect(camp.per(r.cost, r.leads)).toBe(1000);
     const bySource = await camp.campaignReport("source", month);
-    expect(bySource.find((x) => x.name === "פייסבוק")!.leads).toBeGreaterThanOrEqual(2);
+    const fb = bySource.find((x) => x.name === "פייסבוק")!;
+    expect(fb.leads).toBeGreaterThanOrEqual(2);
+    // by source, Facebook carries its Meta campaigns' cost
+    expect(fb).toMatchObject({ cost: 2000, from: "campaigns" });
+
+    // a lead supplier's price for each lead, from a month on: the month's cost is that times its leads
+    await lead("+972500000207", { source: "ספק לידים" });
+    await lead("+972500000208", { source: "ספק לידים" });
+    await camp.setLeadPrice("ספק לידים", camp.shiftMonth(month, -2), 150);
+    let sup = (await camp.campaignReport("source", month)).find((x) => x.name === "ספק לידים")!;
+    expect(sup).toMatchObject({ leads: 2, price: 150, cost: 300, from: "price" });
+    // a newer price from this month; a cost written for the month wins
+    await camp.setLeadPrice("ספק לידים", month, 200);
+    expect((await camp.campaignReport("source", month)).find((x) => x.name === "ספק לידים")!.cost).toBe(400);
+    expect((await camp.leadPrices(camp.shiftMonth(month, -1))).get("ספק לידים")).toBe(150);
+    await camp.setCost("source", "ספק לידים", month, 999);
+    sup = (await camp.campaignReport("source", month)).find((x) => x.name === "ספק לידים")!;
+    expect(sup).toMatchObject({ cost: 999, from: "manual", price: 200 });
+    // stopping the price from a later month
+    await camp.setLeadPrice("ספק לידים", camp.shiftMonth(month, 1), null);
+    expect((await camp.leadPrices(camp.shiftMonth(month, 1))).has("ספק לידים")).toBe(false);
+    expect((await camp.leadPrices(month)).get("ספק לידים")).toBe(200);
 
     // the deal goes back to Meta once, only for the client from a Meta form
     await capi.saveCapi({ on: true, datasetId: "111", token: "tok", testCode: "" }, ago(60));
