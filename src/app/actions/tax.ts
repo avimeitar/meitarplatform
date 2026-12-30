@@ -10,6 +10,7 @@ import { normalizePhone } from "@/lib/phone";
 import { ActionError, isManagement, requestIp, requireActionUser } from "@/lib/session";
 import { addTaxSheet, removeTaxSheet, syncTaxSheets, TaxSheetError } from "@/lib/taxSheets";
 import { disconnectTaxMeta, setTaxMetaAccount, setTaxMetaToken, syncTaxMeta, TaxMetaError, taxMetaAccounts, type AdAccount } from "@/lib/taxMeta";
+import { isTaxType, setCampaignType, TAX_TYPES } from "@/lib/taxTypes";
 import { isTaxStatus, newTaxKey, rowTime, setTaxCost, setTaxOwners, takeTaxLead, TAX_STATUS, taxAllowed, taxOwners } from "@/lib/tax";
 
 /** A system administrator whom the tax refunds belong to. */
@@ -276,5 +277,18 @@ export async function removeTaxSheetAction(id: string): Promise<ActionResult> {
     await audit({ actorId: u.id, actorName: u.name, action: "tax.sheet", meta: { remove: String(id) }, ip: await requestIp() });
     done();
     return { message: "הגיליון נותק. הלידים שכבר נכנסו נשארים" };
+  });
+}
+
+/** Which kind a campaign is: tax refunds or betterment tax. */
+export async function setTaxCampaignTypeAction(campaign: string, type: string): Promise<ActionResult> {
+  return run(async () => {
+    await taxUser();
+    const c = String(campaign ?? "").trim().slice(0, 200);
+    if (!c) throw new ActionError("צריך שם קמפיין");
+    if (!isTaxType(type)) throw new ActionError("סוג לא תקין");
+    await setCampaignType(c, type);
+    done();
+    return { message: `${c}: ${TAX_TYPES[type]}` };
   });
 }

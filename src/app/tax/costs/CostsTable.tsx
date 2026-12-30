@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { setTaxCostAction } from "@/app/actions/tax";
+import { setTaxCampaignTypeAction, setTaxCostAction } from "@/app/actions/tax";
+import { TAX_TYPE_KEYS, TAX_TYPES, type TaxType } from "@/lib/taxTypeNames";
 import { useRunner } from "@/components/ui/useRunner";
 
-type Row = { name: string; leads: number; cost: number | null; meta?: boolean };
+type Row = { name: string; leads: number; cost: number | null; meta?: boolean; type: TaxType };
 
 function CostRow({ month, r }: { month: string; r: Row }) {
   const runner = useRunner();
@@ -20,6 +21,15 @@ function CostRow({ month, r }: { month: string; r: Row }) {
             מפייסבוק
           </span>
         )}
+      </td>
+      <td>
+        <select className="tx-type" value={r.type} aria-label={`סוג ${r.name}`} onChange={(e) => runner(setTaxCampaignTypeAction(r.name, e.target.value))}>
+          {TAX_TYPE_KEYS.map((k) => (
+            <option key={k} value={k}>
+              {TAX_TYPES[k]}
+            </option>
+          ))}
+        </select>
       </td>
       <td className="n">{r.leads}</td>
       <td className="n">
@@ -47,6 +57,7 @@ export function CostsTable({ month, rows }: { month: string; rows: Row[] }) {
             <thead>
               <tr>
                 <th>קמפיין</th>
+                <th>סוג</th>
                 <th className="n">לידים</th>
                 <th className="n">עלות החודש</th>
                 <th className="n">עלות לליד</th>

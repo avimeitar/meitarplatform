@@ -5,6 +5,7 @@ import { TAX_OPEN, TAX_ORDER, TAX_STATUS, taxHistory, taxKey, taxReport } from "
 import { syncTaxMetaIfStale } from "@/lib/taxMeta";
 import { syncTaxSheetsIfStale } from "@/lib/taxSheets";
 import { ils, int, monthName } from "./money";
+import { TAX_TYPE_KEYS, TAX_TYPES } from "@/lib/taxTypes";
 
 export const metadata = { title: "לוח בקרה" };
 
@@ -84,6 +85,48 @@ export default async function TaxDashboard({ searchParams }: { searchParams: Pro
           <span>הכנסות (עמלות)</span>
           <b>{ils(t.fees)}</b>
           <small>{roi == null ? "" : `החזר על ההשקעה ${roi}%`}</small>
+        </div>
+      </div>
+
+      <div className="tx-card">
+        <h2>
+          החזרי מס מול מס שבח · <Link href={`/tax/costs?m=${month}`}>לשייך קמפיינים</Link>
+        </h2>
+        <div className="tx-scroll">
+          <table className="tx-table">
+            <thead>
+              <tr>
+                <th>סוג</th>
+                <th className="n">לידים החודש</th>
+                <th className="n">עלות החודש</th>
+                <th className="n">עלות לליד</th>
+                <th className="n">הוחזר</th>
+                <th className="n">עמלות</th>
+                <th className="n">עלות מההתחלה</th>
+                <th className="n">לליד מההתחלה</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TAX_TYPE_KEYS.map((k) => {
+                const m = r.byType[k];
+                const all = h.byType[k];
+                return (
+                  <tr key={k}>
+                    <td>
+                      <b>{TAX_TYPES[k]}</b>
+                    </td>
+                    <td className="n">{int(m.leads)}</td>
+                    <td className="n">{ils(m.cost)}</td>
+                    <td className="n">{ils(m.cpl)}</td>
+                    <td className="n">{int(m.refunded)}</td>
+                    <td className="n">{ils(m.fees)}</td>
+                    <td className="n">{ils(all.cost)}</td>
+                    <td className="n">{ils(all.cpl)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -181,6 +224,7 @@ export default async function TaxDashboard({ searchParams }: { searchParams: Pro
                   <thead>
                     <tr>
                       <th>קמפיין</th>
+                      <th>סוג</th>
                       <th className="n">לידים</th>
                       <th className="n">עלות</th>
                       <th className="n">עלות לליד</th>
@@ -197,6 +241,7 @@ export default async function TaxDashboard({ searchParams }: { searchParams: Pro
                             {l.campaign}
                           </Link>
                         </td>
+                        <td className="tx-muted">{l.type ? TAX_TYPES[l.type] : ""}</td>
                         <td className="n">{int(l.leads)}</td>
                         <td className="n">{ils(l.cost)}</td>
                         <td className="n">{ils(l.cpl)}</td>
@@ -209,6 +254,7 @@ export default async function TaxDashboard({ searchParams }: { searchParams: Pro
                   <tfoot>
                     <tr>
                       <td>סה״כ</td>
+                      <td />
                       <td className="n">{int(t.leads)}</td>
                       <td className="n">{ils(t.cost)}</td>
                       <td className="n">{ils(t.cpl)}</td>

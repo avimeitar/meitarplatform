@@ -2,6 +2,8 @@ import Link from "next/link";
 import { isMonth, monthOf, monthRange, shiftMonth } from "@/lib/crm/campaigns";
 import { prisma } from "@/lib/db";
 import { NO_CAMPAIGN } from "@/lib/tax";
+import { TAX_TYPE_KEYS, TAX_TYPES, taxTypeMap, typeOf } from "@/lib/taxTypes";
+import { ils, int } from "../money";
 import { syncTaxMetaIfStale, taxMetaState } from "@/lib/taxMeta";
 import { SyncButton } from "./SyncButton";
 import { monthName } from "../money";
@@ -14,14 +16,15 @@ export default async function TaxCosts({ searchParams }: { searchParams: Promise
   const month = sp.m && isMonth(sp.m) ? sp.m : monthOf(new Date());
   const [from, to] = monthRange(month);
   await syncTaxMetaIfStale();
-  const [costs, leads, meta] = await Promise.all([
+  const [costs, leads, meta, types] = await Promise.all([
     prisma.taxCost.findMany({ where: { month } }),
     prisma.taxLead.groupBy({ by: ["campaign"], where: { createdAt: { gte: from, lt: to } }, _count: true }),
     taxMetaState(),
+    taxTypeMap(),
   ]);
   const names = new Set<string>([...leads.map((l) => l.campaign || NO_CAMPAIGN), ...costs.map((c) => c.campaign)]);
   const rows = [...names]
-    .map((name) => ({ name, leads: leads.find((l) => (l.campaign || NO_CAMPAIGN) === name)?._count ?? 0, cost: costs.find((c) => c.campaign === name)?.amount ?? null, meta: costs.find((c) => c.campaign === name)?.source === "meta" }))
+    .map((name) => ({ name, leads: leads.find((l) => (l.campaign || NO_CAMPAIGN) === name)?._count ?? 0, cost: costs.find((c) => c.campaign === name)?.amount ?? null, meta: costs.find((c) => c.campaign === name)?.source === "meta", type: typeOf(types, name) }))
     .sort((a, z) => z.leads - a.leads);
   return (
     <>
@@ -54,6 +57,22 @@ export default async function TaxCosts({ searchParams }: { searchParams: Promise
             </Link>
           )}
         </div>
+      </div>
+      <div className="tx-kpis tx-types">
+        {TAX_TYPE_KEYS.map((k) => {
+          const mine = rows.filter((r) => r.type === k);
+          const leadsN = mine.reduce((n, r) => n + r.leads, 0);
+          const cost = mine.some((r) => r.cost != null) ? mine.reduce((n, r) => n + (r.cost ?? 0), 0) : null;
+          return (
+            <div key={k} className={"tx-kpi" + (k === "gain" ? " gold" : " em")}>
+              <span>{TAX_TYPES[k]}</span>
+              <b>{ils(cost)}</b>
+              <small>
+                {int(leadsN)} לידים · {cost && leadsN ? `${ils(Math.round(cost / leadsN))} לליד` : "—"}
+              </small>
+            </div>
+          );
+        })}
       </div>
       <CostsTable month={month} rows={rows} />
     </>

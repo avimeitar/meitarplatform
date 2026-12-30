@@ -129,3 +129,5 @@
 .tx-cbar{position:relative;min-width:150px}
 .tx-cbar i{position:absolute;inset-block:7px;inset-inline-start:6px;max-width:calc(100% - 12px);border-radius:4px;background:linear-gradient(90deg,rgba(212,175,95,.35),rgba(212,175,95,.12))}
 .tx-cbar span{position:relative;font-family:var(--num);padding-inline-start:6px}
+.tx-types{margin-bottom:16px}
+.tx-type{font:inherit;padding:4px 8px;border-radius:8px}
