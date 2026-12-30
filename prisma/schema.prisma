@@ -844,6 +844,8 @@ model TaxLead {
   email      String?
   /// new | noans | working | docs | filed | refunded | lost
   status     String    @default("new")
+  /// refund (income tax refunds) | shevach (the capital gains tax campaign)
+  topic      String    @default("refund")
   campaign   String?
   adset      String?
   ad         String?
@@ -864,6 +866,7 @@ model TaxLead {
   @@index([createdAt])
   @@index([status])
   @@index([campaign])
+  @@index([topic])
 }
 
 model TaxNote {

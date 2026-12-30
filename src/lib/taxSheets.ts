@@ -7,6 +7,7 @@ import { prisma } from "./db";
 import { parseCsv } from "./fireberry";
 import { normalizePhone } from "./phone";
 import { rowTime, takeTaxLead } from "./tax";
+import { topicOf, type TaxTopic } from "./taxStatus";
 
 const KEY = "tax.sheets";
 const SEEN = (id: string) => `tax.sheet.seen:${id}`;
@@ -85,8 +86,10 @@ export async function readSheet(doc: string, gid: string): Promise<string[][]> {
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
 
 /** One row as a lead: the columns that stay, and a key that names the row. */
-export function sheetRow(head: string[], r: string[], platform: string): { body: Record<string, string>; key: string } | null {
+export function sheetRow(head: string[], r: string[], platform: string): { body: Record<string, string>; key: string; topic: TaxTopic } | null {
   if (r.some((c) => TEST.test(c))) return null;
+  // capital gains tax or an income tax refund, by any column of the row (also one not kept with the lead)
+  const topic = topicOf(r);
   const body: Record<string, string> = {};
   let id = "";
   head.forEach((h, i) => {
@@ -100,7 +103,7 @@ export function sheetRow(head: string[], r: string[], platform: string): { body:
   if (platform && !Object.keys(body).some((k) => /^(platform|פלטפורמה)$/i.test(k))) body["פלטפורמה"] = platform;
   const phone = Object.entries(body).find(([k]) => /טלפון|phone/i.test(k))?.[1] ?? "";
   const date = Object.entries(body).find(([k]) => /תאריך|date|created/i.test(k))?.[1] ?? "";
-  return { body, key: hash(id || `${phone.replace(/\D/g, "")}|${date}`) };
+  return { body, key: hash(id || `${phone.replace(/\D/g, "")}|${date}`), topic };
 }
 
 export type SheetSync = { rows: number; created: number; again: number; skipped: number; failed: number };
@@ -139,7 +142,7 @@ export async function syncTaxSheet(s: TaxSheet, now = new Date()): Promise<Sheet
           continue;
         }
       }
-      const res = await takeTaxLead(row.body, { at, by: s.label });
+      const res = await takeTaxLead(row.body, { at, by: s.label, topic: row.topic });
       if (!res.ok) out.failed++;
       else if (res.created) out.created++;
       else out.again++;

@@ -10,7 +10,12 @@ import { openToken, sealToken } from "./meta";
 import { isManagement, type CurrentUser } from "./session";
 
 export * from "./taxStatus";
-import { isTaxStatus, NO_CAMPAIGN, TAX_OPEN, TAX_ORDER, type TaxStatus } from "./taxStatus";
+import { isTaxStatus, NO_CAMPAIGN, TAX_OPEN, TAX_ORDER, topicOf, type TaxScope, type TaxStatus, type TaxTopic } from "./taxStatus";
+
+/** The leads of one campaign kind, or all of them. */
+export function scopeWhere(scope: TaxScope = "all"): Prisma.TaxLeadWhereInput {
+  return scope === "all" ? {} : { topic: scope };
+}
 
 // ---------------------------------------------------------------- who sees it
 
@@ -113,13 +118,15 @@ function parseTime(v: string): Date | null {
 export type TakeResult = { ok: true; id: string; created: boolean; warnings: string[] } | { ok: false; error: string };
 
 /** One lead from Make (or a row of the sheet): new, or the same person again, by phone. */
-export async function takeTaxLead(body: Body, opts: { at?: Date; by?: string } = {}): Promise<TakeResult> {
+export async function takeTaxLead(body: Body, opts: { at?: Date; by?: string; topic?: TaxTopic } = {}): Promise<TakeResult> {
   const mapped = mapLeadFields(body);
   if (!mapped.ok) return mapped;
   const { lead, warnings } = mapped;
   const ad = adDetails(body);
   const at = opts.at ?? new Date();
   const payload = cleanPayload(body) as Prisma.InputJsonValue;
+  // capital gains tax or an income tax refund: by the sheet's column (told by the sheet), or by anything that came with it
+  const topic = opts.topic === "shevach" ? "shevach" : topicOf([...Object.values(body), lead.campaign, ...Object.values(ad)]);
   const found = await prisma.taxLead.findUnique({ where: { phone: lead.phone } });
   if (found) {
     await prisma.$transaction([
@@ -134,6 +141,8 @@ export async function takeTaxLead(body: Body, opts: { at?: Date; by?: string } =
           ad: found.ad ?? ad.ad,
           form: found.form ?? ad.form,
           platform: found.platform ?? ad.platform,
+          // asked about capital gains tax this time
+          ...(topic === "shevach" && found.topic !== "shevach" ? { topic } : {}),
           // someone who was let go and asks again is worth another call
           ...(found.status === "lost" || found.status === "noans" ? { status: "new" } : {}),
         },
@@ -143,7 +152,7 @@ export async function takeTaxLead(body: Body, opts: { at?: Date; by?: string } =
     return { ok: true, id: found.id, created: false, warnings };
   }
   const created = await prisma.taxLead.create({
-    data: { name: lead.name || "ללא שם", phone: lead.phone, email: lead.email, campaign: lead.campaign, ...ad, payload, createdAt: at, lastInAt: at },
+    data: { name: lead.name || "ללא שם", phone: lead.phone, email: lead.email, campaign: lead.campaign, ...ad, topic, payload, createdAt: at, lastInAt: at },
   });
   return { ok: true, id: created.id, created: true, warnings };
 }
@@ -162,14 +171,17 @@ export type TaxReport = {
   due: number;
 };
 
-export async function taxReport(month = monthOf(new Date()), now = new Date()): Promise<TaxReport> {
+export async function taxReport(month = monthOf(new Date()), now = new Date(), scope: TaxScope = "all"): Promise<TaxReport> {
   const [from, to] = monthRange(month);
-  const [leads, costs, open, due] = await Promise.all([
-    prisma.taxLead.findMany({ where: { createdAt: { gte: from, lt: to } }, select: { campaign: true, status: true, fee: true, createdAt: true } }),
+  const sw = scopeWhere(scope);
+  const [leads, allCosts, open, due, kinds] = await Promise.all([
+    prisma.taxLead.findMany({ where: { ...sw, createdAt: { gte: from, lt: to } }, select: { campaign: true, status: true, fee: true, createdAt: true } }),
     prisma.taxCost.findMany({ where: { month } }),
-    prisma.taxLead.groupBy({ by: ["status"], _count: true }),
-    prisma.taxLead.count({ where: { status: { in: TAX_OPEN }, nextAt: { lte: now } } }),
+    prisma.taxLead.groupBy({ by: ["status"], where: sw, _count: true }),
+    prisma.taxLead.count({ where: { ...sw, status: { in: TAX_OPEN }, nextAt: { lte: now } } }),
+    campaignTopics(),
   ]);
+  const costs = allCosts.filter((c) => inScope(kinds, c.campaign, scope));
   const map = new Map<string, CampaignLine>();
   const line = (c: string) => map.get(c) ?? map.set(c, { campaign: c, leads: 0, cost: null, cpl: null, working: 0, refunded: 0, fees: 0, lost: 0 }).get(c)!;
   for (const l of leads) {
@@ -203,8 +215,8 @@ export async function taxReport(month = monthOf(new Date()), now = new Date()): 
   }
   const sod = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const [today, week] = await Promise.all([
-    prisma.taxLead.count({ where: { createdAt: { gte: sod } } }),
-    prisma.taxLead.count({ where: { createdAt: { gte: new Date(sod.getTime() - 6 * 86_400_000) } } }),
+    prisma.taxLead.count({ where: { ...sw, createdAt: { gte: sod } } }),
+    prisma.taxLead.count({ where: { ...sw, createdAt: { gte: new Date(sod.getTime() - 6 * 86_400_000) } } }),
   ]);
   return { month, lines, total, byStatus, days, today, week, due };
 }
@@ -219,11 +231,15 @@ export async function setTaxCost(campaign: string, month: string, amount: number
 export type TaxMonth = { month: string; leads: number; cost: number | null; cpl: number | null; refunded: number; fees: number };
 
 /** Every month from the first lead or cost to this one (newest first), and the sums since the start. */
-export async function taxHistory(now = new Date()): Promise<{ months: TaxMonth[]; total: TaxMonth & { since: string | null } }> {
-  const [leads, costs] = await Promise.all([
-    prisma.taxLead.findMany({ select: { createdAt: true, status: true, fee: true } }),
-    prisma.taxCost.groupBy({ by: ["month"], _sum: { amount: true } }),
+export async function taxHistory(now = new Date(), scope: TaxScope = "all"): Promise<{ months: TaxMonth[]; total: TaxMonth & { since: string | null } }> {
+  const [leads, allCosts, kinds] = await Promise.all([
+    prisma.taxLead.findMany({ where: scopeWhere(scope), select: { createdAt: true, status: true, fee: true } }),
+    prisma.taxCost.findMany({ select: { campaign: true, month: true, amount: true } }),
+    campaignTopics(),
   ]);
+  const byMonth = new Map<string, number>();
+  for (const c of allCosts) if (inScope(kinds, c.campaign, scope)) byMonth.set(c.month, (byMonth.get(c.month) ?? 0) + c.amount);
+  const costs = [...byMonth].map(([month, amount]) => ({ month, _sum: { amount } }));
   const map = new Map<string, TaxMonth>();
   const at = (m: string) => map.get(m) ?? map.set(m, { month: m, leads: 0, cost: null, cpl: null, refunded: 0, fees: 0 }).get(m)!;
   for (const l of leads) {
@@ -244,4 +260,27 @@ export async function taxHistory(now = new Date()): Promise<{ months: TaxMonth[]
   const cost = months.some((x) => x.cost != null) ? months.reduce((n, x) => n + (x.cost ?? 0), 0) : null;
   const n = sum("leads");
   return { months, total: { month: "", since: first, leads: n, cost, cpl: cost && n ? Math.round(cost / n) : null, refunded: sum("refunded"), fees: sum("fees") } };
+}
+
+// ---------------------------------------------------------------- which campaign is which
+
+/** Each campaign's kind, by its leads (a campaign whose leads are about capital gains tax is a capital gains one). */
+export async function campaignTopics(): Promise<Map<string, TaxTopic>> {
+  const g = await prisma.taxLead.groupBy({ by: ["campaign", "topic"], _count: true });
+  const m = new Map<string, TaxTopic>();
+  for (const x of g) {
+    const name = x.campaign || NO_CAMPAIGN;
+    const had = m.get(name);
+    // a campaign with leads of both kinds goes by most of them
+    const mine = x._count;
+    const other = g.filter((y) => (y.campaign || NO_CAMPAIGN) === name && y.topic !== x.topic).reduce((n, y) => n + y._count, 0);
+    if (!had || mine > other) m.set(name, x.topic === "shevach" ? "shevach" : "refund");
+  }
+  return m;
+}
+
+/** Whether a campaign's cost counts in what is shown: by its leads, else by its name. */
+export function inScope(kinds: Map<string, TaxTopic>, campaign: string, scope: TaxScope): boolean {
+  if (scope === "all") return true;
+  return (kinds.get(campaign) ?? topicOf([campaign])) === scope;
 }

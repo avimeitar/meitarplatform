@@ -1,5 +1,6 @@
 "use server";
 
+import { isTaxTopic } from "@/lib/taxStatus";
 import { revalidatePath } from "next/cache";
 import { run, type ActionResult } from "@/lib/action";
 import { audit } from "@/lib/audit";
@@ -68,7 +69,7 @@ const money = (v: unknown) => {
   return n;
 };
 
-export async function updateTaxLeadAction(id: string, d: { name?: string; email?: string; refund?: string | number | null; fee?: string | number | null; nextAt?: string | null; campaign?: string }): Promise<ActionResult> {
+export async function updateTaxLeadAction(id: string, d: { name?: string; email?: string; refund?: string | number | null; fee?: string | number | null; nextAt?: string | null; campaign?: string; topic?: string }): Promise<ActionResult> {
   return run(async () => {
     await taxUser();
     const l = await lead(id);
@@ -80,6 +81,10 @@ export async function updateTaxLeadAction(id: string, d: { name?: string; email?
     }
     if (d.email !== undefined) data.email = String(d.email).trim().slice(0, 200) || null;
     if (d.campaign !== undefined) data.campaign = String(d.campaign).trim().slice(0, 200) || null;
+    if (d.topic !== undefined) {
+      if (!isTaxTopic(d.topic)) throw new ActionError("סוג הליד לא מוכר");
+      data.topic = d.topic;
+    }
     if (d.refund !== undefined) data.refund = money(d.refund);
     if (d.fee !== undefined) data.fee = money(d.fee);
     if (d.nextAt !== undefined) {
@@ -93,10 +98,10 @@ export async function updateTaxLeadAction(id: string, d: { name?: string; email?
   });
 }
 
-export async function addTaxLeadAction(d: { name: string; phone: string; email?: string; campaign?: string; note?: string }): Promise<ActionResult<{ id: string }>> {
+export async function addTaxLeadAction(d: { name: string; phone: string; email?: string; campaign?: string; note?: string; topic?: string }): Promise<ActionResult<{ id: string }>> {
   return run(async () => {
     const u = await taxUser();
-    const r = await takeTaxLead({ name: d.name, phone: d.phone, email: d.email ?? "", campaign: d.campaign ?? "" }, { by: u.name });
+    const r = await takeTaxLead({ name: d.name, phone: d.phone, email: d.email ?? "", campaign: d.campaign ?? "" }, { by: u.name, topic: isTaxTopic(d.topic) ? d.topic : undefined });
     if (!r.ok) throw new ActionError(normalizePhone(d.phone) ? "חסרים פרטים" : "מספר הטלפון לא תקין");
     if (d.note?.trim()) await prisma.taxNote.create({ data: { leadId: r.id, text: d.note.trim().slice(0, 8000), byName: u.name } });
     done();

@@ -5,6 +5,8 @@ import { authConfigured } from "@/lib/auth";
 import { requirePageUser } from "@/lib/session";
 import { setTaxOwners, taxAllowed, taxOwners } from "@/lib/tax";
 import { TaxNav } from "./TaxNav";
+import { ScopeSwitch } from "./ScopeSwitch";
+import { taxScope } from "./scope";
 import "./tax.css";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +32,7 @@ export default async function TaxLayout({ children }: { children: React.ReactNod
             </div>
           </div>
           <TaxNav />
+          <ScopeSwitch value={await taxScope()} />
           <Link className="tx-back" href="/dashboard">
             חזרה למערכת הנדל״ן
           </Link>
