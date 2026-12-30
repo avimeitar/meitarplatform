@@ -1,3 +1,4 @@
+import { dayNumbers } from "@/lib/automations";
 import Link from "next/link";
 import { Icon } from "@/components/Icon";
 import { Agenda } from "@/components/crm/Agenda";
@@ -114,7 +115,12 @@ async function AgentHome() {
 
 async function ManagerHome({ days }: { days: number }) {
   const u = await requirePageUser("reports.view");
-  const [d, perf, team] = await Promise.all([managerDashboard(days), performance(periodOf({ p: "month" }), { projectId: null, source: null, repId: null }), isManagement(u) ? teamToday() : Promise.resolve(null)]);
+  const [d, perf, team, now] = await Promise.all([
+    managerDashboard(days),
+    performance(periodOf({ p: "month" }), { projectId: null, source: null, repId: null }),
+    isManagement(u) ? teamToday() : Promise.resolve(null),
+    dayNumbers(new Date()),
+  ]);
   const unassigned = d.unassignedIds;
   const canAssign = can(u, "leads.assign");
   const night = new Date(d.nightStart);
@@ -130,6 +136,31 @@ async function ManagerHome({ days }: { days: number }) {
           <p className="sub">
             {today()}. {d.overnightCount === 1 ? "לקוח אחד נכנס" : `${d.overnightCount} לקוחות נכנסו`} מאז {dayLabel(night)} ב-19:00.
           </p>
+        </div>
+      </div>
+      {/* today at a glance */}
+      <div className="kpis today-kpis" aria-label="היום במספרים">
+        <Link className="kpi" href="/leads?when=today">
+          <span>לידים חדשים היום</span>
+          <b>{now.leads}</b>
+          {now.untouched > 0 ? <small className="bad">{now.untouched} עוד לא טופלו</small> : <small>כולם טופלו</small>}
+        </Link>
+        <div className="kpi">
+          <span>שיחות היום</span>
+          <b>{now.calls}</b>
+          <small>{now.answered} עם מענה</small>
+        </div>
+        <div className="kpi">
+          <span>פגישות שנקבעו היום</span>
+          <b>{now.set}</b>
+        </div>
+        <div className="kpi">
+          <span>פגישות שהתקיימו היום</span>
+          <b>{now.held}</b>
+        </div>
+        <div className="kpi">
+          <span>עסקאות היום</span>
+          <b>{now.won}</b>
         </div>
       </div>
       <div className="alerts-row">
