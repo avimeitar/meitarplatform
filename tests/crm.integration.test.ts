@@ -739,6 +739,41 @@ d("CRM rules on a real database", () => {
     expect(await bulk.bulkLeadIds(agent, { filter: { view: "all", project: proj.id } })).toEqual([]);
   });
 
+  it("the ready templates drop the ״כבר לא רלוונטי״ answer, also from ones already kept", async () => {
+    const { freshLinks, READY } = await import("@/lib/whatsapp/ready");
+    expect(JSON.stringify(READY.na1.buttons)).not.toContain("lost");
+    const old = [{ kind: "reply", text: "אפשר להתקשר עכשיו", act: "call" }, { kind: "reply", text: "כבר לא רלוונטי", act: "lost" }, { kind: "optout", text: "הסרה" }];
+    expect(freshLinks(old)).toEqual([old[0], old[2]]);
+    expect(freshLinks([old[0]])).toBeNull();
+    // a kept draft of the old "לסגור את הפנייה?" takes the new words, title and buttons
+    delete process.env.WHATSAPP_FAKE;
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.create({ data: { id: "u-ready", name: "מנהל", email: "u-ready@users.meitar.invalid", roleId: role.id } });
+    const lib = await import("@/lib/whatsapp/library");
+    const t = await prisma.waTemplate.create({
+      data: { name: "old_na3", title: "לסגור את הפנייה?", category: "UTILITY", body: "היי {לקוח}, לא הצלחנו לתפוס אותך. לסגור את הפנייה שלך על {פרויקט}, או שנחזור אליך בזמן שנוח לך?", buttons: [{ kind: "reply", text: "תחזרו אליי", act: "call" }, { kind: "reply", text: "אפשר לסגור", act: "lost" }], createdById: "u-ready" },
+    });
+    const r = await lib.addReadyTemplates({ id: "u-ready", name: "מנהל" }, ["na3"]);
+    expect(r.ids.na3).toBe(t.id);
+    const now3 = await prisma.waTemplate.findUniqueOrThrow({ where: { id: t.id } });
+    expect(now3.title).toBe(READY.na3.title);
+    expect(now3.body).not.toContain("לסגור");
+    expect(JSON.stringify(now3.buttons)).not.toContain("lost");
+  });
+
+  it("a template sent by hand is in the sender's name, also where it signs with the client's manager", async () => {
+    process.env.WHATSAPP_FAKE = "1";
+    const chat = await import("@/lib/whatsapp/chat");
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.create({ data: { id: "u-own", name: "אורנה לוי", email: "u-own@users.meitar.invalid", roleId: role.id } });
+    const lead = await prisma.lead.create({ data: { name: "דנה כהן", phone: "0521112233", source: "בדיקה", ownerId: "u-own" } });
+    const t = await prisma.waTemplate.create({ data: { name: "na_by_hand", title: "ניסינו", category: "UTILITY", status: "APPROVED", body: "היי {לקוח}, כאן {מנהל הלקוח} מקבוצת מיתר" } });
+    const c = await chat.chatFor(lead.phone, lead.id);
+    await chat.sendChatTemplate({ id: "u-own", name: "אבי אבוטבול" }, c.id, t.id);
+    const m = await prisma.waMessage.findFirstOrThrow({ where: { chatId: c.id }, orderBy: { createdAt: "desc" } });
+    expect(m.text).toBe("היי דנה, כאן אבי מקבוצת מיתר");
+  });
+
   it("the number's guard stops broadcasts when the quality drops, and a broadcast people push back on", async () => {
     const g = await import("@/lib/whatsapp/guard");
     const bc = await import("@/lib/whatsapp/broadcast");
@@ -1482,7 +1517,7 @@ d("the messages to a client who didn't answer, on a real database", () => {
     let sent = await sentTo(l.id);
     expect(sent).toHaveLength(1);
     expect(sent[0].text).toBe("היי נועה, כאן אורנה מקבוצת מיתר. ניסינו להשיג אותך בטלפון בקשר לפנייה שלך על הפרויקטים שלנו. מתי נוח לך שנדבר?");
-    expect(sent[0].buttons).toEqual(["אפשר להתקשר עכשיו", "מתי נוח לכם?", "כבר לא רלוונטי"]);
+    expect(sent[0].buttons).toEqual(["אפשר להתקשר עכשיו", "מתי נוח לכם?"]);
     // nothing more until it is due
     await auto.runAutomations(plus(mon, 30));
     expect(await sentTo(l.id)).toHaveLength(1);

@@ -45,18 +45,18 @@ describe("buttons that act", () => {
   it("each acting quick reply carries its action when the template is sent, as the removal button carries its own", () => {
     const comps = sendComponents({ buttons: READY.na1.buttons }, ["נועה"]);
     const payloads = comps.filter((c) => c.type === "button").map((c) => (c.parameters as { payload: string }[])[0].payload);
-    expect(payloads).toEqual(["ACT:call", "ACT:when", "ACT:lost"]);
+    expect(payloads).toEqual(["ACT:call", "ACT:when"]);
     expect(sendComponents({ buttons: [{ kind: "optout", text: "הסרה" }, { kind: "reply", text: "תודה" }] }, [])).toEqual([{ type: "button", sub_type: "quick_reply", index: "0", parameters: [{ type: "payload", payload: "OPTOUT" }] }]);
   });
 });
 
 describe("the ready-made templates", () => {
-  it("pass every check, as service messages with three acting buttons", () => {
+  it("pass every check, as service messages with two acting buttons (no lost answer)", () => {
     for (const k of READY_NO_ANSWER) {
       const t = READY[k];
       expect(checkTemplate(t).problems, t.title).toEqual([]);
       expect(t.category).toBe("UTILITY");
-      expect(t.buttons.filter((b) => b.act)).toHaveLength(3);
+      expect(t.buttons.filter((b) => b.act)).toHaveLength(2);
     }
   });
 });
