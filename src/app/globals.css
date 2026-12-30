@@ -1504,3 +1504,30 @@ a.cev,a.mev{text-decoration:none}
 .timeline .ev-day::after{content:"";display:block;height:1px;background:var(--line-soft);margin-top:-10px;margin-inline-start:0}
 .timeline .ev-day{font-size:var(--fs-1);font-weight:700;color:var(--navy)}
 .timeline .ev-day{display:inline-block;background:var(--surface);padding:2px 10px;border:1px solid var(--line);border-radius:999px}
+/* lists as a clear grid: a shaded header, light column lines, every other row tinted, the row under the pointer marked */
+.leads th,.mtable th,.data th{background:#EEF2F8;color:var(--navy);font-weight:600;border-bottom:1px solid #D3DBE7}
+.leads td,.mtable td{padding-block:9px}
+.leads td + td,.leads th + th,.mtable td + td,.mtable th + th{border-inline-start:1px solid #EEF1F6}
+.leads tbody tr:nth-child(even),.mtable tbody tr:nth-child(even),.data tbody tr:nth-child(even):not(.grp){background:#FAFBFE}
+.leads tbody tr:hover,.mtable tbody tr:hover{background:#EAF0FF}
+.leads tbody tr:hover td:first-child{box-shadow:inset -3px 0 0 var(--blue)}
+.leads tbody tr.sel{background:var(--blue-50)}
+.table-wrap{border:1px solid #D9E0EA;border-radius:12px;overflow:auto;background:var(--surface);box-shadow:0 1px 2px rgba(15,30,61,.05)}
+.leads .c-status .st-note{display:inline;margin-inline-start:6px;font-size:12px;color:var(--ink-3)}
+/* the views: a box with a title bar for each group */
+.vpanel{border-color:#D9E0EA;padding:0 0 8px;box-shadow:0 1px 2px rgba(15,30,61,.05)}
+.vpanel .vsearch{margin:10px}
+.vsec h3{margin:8px 0 4px;padding:7px 14px;background:#F2F5FA;border-block:1px solid #E3E8F0;color:var(--navy);font-weight:600}
+.vsec ul,.vsec > .muted{padding:0 8px}
+.vitem.on{box-shadow:inset -3px 0 0 var(--blue)}
+/* tasks: one compact line each, the time and the client side by side */
+.tlist .t-main small{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px}
+.tlist .t-main small .due,.tlist .t-main small time{display:inline}
+.tlist .trow{padding-block:9px;align-items:center}
+.tlist li{padding-inline:6px;border-radius:8px}
+.tlist li:hover{background:#F4F7FD}
+.tlist .trow .link{font-size:var(--fs-1);white-space:nowrap}
+/* every box that opens with a title: a shaded title bar, like the client card */
+.panel:not(.sec):not(.flush):has(> .panel-head:first-child){padding-top:0}
+.panel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child{margin:0 -20px 14px;padding:11px 20px;background:#F2F5FA;border-bottom:1px solid #D9E0EA;border-radius:14px 14px 0 0;align-items:center}
+.panel:not(.sec):not(.flush):has(> .panel-head:first-child) > .panel-head:first-child h2{margin:0}
