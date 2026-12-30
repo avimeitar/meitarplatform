@@ -739,6 +739,56 @@ d("CRM rules on a real database", () => {
     expect(await bulk.bulkLeadIds(agent, { filter: { view: "all", project: proj.id } })).toEqual([]);
   });
 
+  it("the number's guard stops broadcasts when the quality drops, and a broadcast people push back on", async () => {
+    const g = await import("@/lib/whatsapp/guard");
+    const bc = await import("@/lib/whatsapp/broadcast");
+    const role = await prisma.role.findFirstOrThrow();
+    await prisma.user.create({ data: { id: "u-guard", name: "מנהל", email: "u-guard@users.meitar.invalid", roleId: role.id } });
+    const phone = (v: object) => prisma.setting.upsert({ where: { key: "whatsapp.phone" }, create: { key: "whatsapp.phone", value: v }, update: { value: v } });
+    const tpl = await prisma.waTemplate.create({ data: { name: "guard_t", title: "בדיקה", category: "MARKETING", status: "APPROVED", body: "שלום" } });
+    const mk = (status: string) => prisma.broadcast.create({ data: { name: "דיוור", status, templateId: tpl.id, createdById: "u-guard", startedAt: status === "SENDING" ? new Date() : null } });
+
+    await prisma.setting.deleteMany({ where: { key: g.GUARD_KEY } });
+    // the first look at a green number, with an old warning: nothing stops
+    await phone({ quality_rating: "GREEN", qualityEvent: "FLAGGED" });
+    const a = await mk("SENDING");
+    expect(await g.guardCheck()).toBeNull();
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("SENDING");
+
+    // yellow: every running or scheduled broadcast stops, once
+    const b = await mk("SCHEDULED");
+    const draft = await mk("DRAFT");
+    await phone({ quality_rating: "YELLOW", qualityEvent: "FLAGGED" });
+    expect(await g.guardCheck()).toMatch(/בינונית/);
+    for (const id of [a.id, b.id]) expect((await prisma.broadcast.findUniqueOrThrow({ where: { id } })).pausedWhy).toMatch(/^שומר המספר/);
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id: draft.id } })).status).toBe("DRAFT");
+    // a manager goes on by hand, and the same yellow doesn't stop it again
+    await bc.resumeBroadcast(a.id);
+    expect(await g.guardCheck()).toBeNull();
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("SENDING");
+    // red: stops again, and can't go on until it recovers
+    await phone({ quality_rating: "RED", qualityEvent: "FLAGGED" });
+    expect(await g.guardCheck()).toMatch(/אדום/);
+    await expect(bc.resumeBroadcast(a.id)).rejects.toThrow(/אדום/);
+    await phone({ quality_rating: "GREEN", qualityEvent: "UNFLAGGED" });
+    expect(await g.guardCheck()).toBeNull();
+    await bc.resumeBroadcast(a.id);
+
+    // the brake: 50 sent, 2 asked to be removed (4%): this broadcast stops
+    expect(g.brakeWhy({ sent: 30, optedOut: 10, pushback: 0 })).toBeNull();
+    expect(g.brakeWhy({ sent: 100, optedOut: 2, pushback: 5 })).toBeNull();
+    expect(g.brakeWhy({ sent: 100, optedOut: 0, pushback: 12 })).toMatch(/לא מעוניינים/);
+    const c = await mk("SENDING");
+    const leads = await Promise.all(Array.from({ length: 50 }, (_, i) => prisma.lead.create({ data: { name: `ל${i}`, phone: `05090${String(i).padStart(5, "0")}`, source: "בדיקה" } })));
+    await prisma.broadcastRecipient.createMany({ data: leads.map((l, i) => ({ broadcastId: c.id, leadId: l.id, phone: l.phone, status: "SENT", sentAt: new Date(), optedOutAt: i < 2 ? new Date() : null })) });
+    expect(await g.brakeCheck(c.id)).toMatch(/ביקשו הסרה/);
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id: c.id } })).status).toBe("PAUSED");
+    // going on by hand: the brake leaves it alone
+    await bc.resumeBroadcast(c.id);
+    expect(await g.brakeCheck(c.id)).toBeNull();
+    expect((await prisma.broadcast.findUniqueOrThrow({ where: { id: c.id } })).status).toBe("SENDING");
+  });
+
   it("WhatsApp: a new number becomes a client, a removal word removes, and a broadcast reaches only who may get it", async () => {
     process.env.WHATSAPP_FAKE = "1";
     const inbound = await import("@/lib/whatsapp/inbound");

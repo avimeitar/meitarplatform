@@ -383,6 +383,11 @@ export async function takeDelivery(body: unknown, note: DeliveryNote = newNote()
           const prev = (row?.value ?? {}) as Json;
           const value = { ...prev, qualityEvent: v.event ?? null, limit: v.current_limit ?? prev.limit ?? null, at: new Date().toISOString() };
           await prisma.setting.upsert({ where: { key: PHONE_KEY }, create: { key: PHONE_KEY, value: value as never }, update: { value: value as never } });
+          // Meta reports the new quality only on the next check: ask now, then let the guard look
+          const { refreshPhone } = await import("./broadcast");
+          await refreshPhone().catch(() => {});
+          const { guardCheck } = await import("./guard");
+          await guardCheck();
         });
       }
     }

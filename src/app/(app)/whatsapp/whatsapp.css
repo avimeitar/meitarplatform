@@ -417,3 +417,17 @@ fieldset.bc-fs{min-width:0;margin:0;padding:0;border:0}
 /* deleting a conversation with a number that isn't a client: asked once more, under the header */
 .wa-chat-head{position:relative}
 .wa-del-ask{position:absolute;top:calc(100% + 4px);inset-inline-end:12px;z-index:5;display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:calc(100% - 24px);padding:8px 12px;border:1px solid #F3C1BD;border-radius:10px;background:#FEF3F2;font-size:var(--fs-1);color:var(--ink);box-shadow:0 6px 20px rgba(16,24,40,.12)}
+/* the number's guard */
+.wa-guard{margin:0 0 16px;padding:0;border-inline-start:4px solid var(--wa)}
+.wa-guard.yellow{border-inline-start-color:#C28100;background:#FFFBF2}
+.wa-guard.red{border-inline-start-color:var(--red);background:#FDF3F5}
+.wa-guard summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px;cursor:pointer;list-style:none}
+.wa-guard summary::-webkit-details-marker{display:none}
+.wa-guard summary svg{width:18px;height:18px;color:var(--wa)}
+.wa-guard.yellow summary svg{color:#C28100}
+.wa-guard.red summary svg{color:var(--red)}
+.wa-guard summary b{color:var(--navy)}
+.wa-guard ul{margin:0;padding:0 38px 6px 18px;display:grid;gap:6px;font-size:var(--fs-2);color:var(--ink-2)}
+.wa-guard > p{margin:0;padding:6px 18px 14px;font-size:var(--fs-1)}
+.wa-guard-last{display:flex;gap:8px;align-items:flex-start;margin:0 18px 10px !important;padding:10px 12px !important;border-radius:10px;background:#FDF3F5;color:var(--red);font-size:var(--fs-2) !important}
+.wa-guard-last svg{width:16px;height:16px;flex:none;margin-top:3px}
